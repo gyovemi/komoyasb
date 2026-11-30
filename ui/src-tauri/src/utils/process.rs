@@ -3,15 +3,16 @@
 //! Handles invocation of Windows PowerShell scripts and standard executables
 //! with non-interactive flags, execution policy bypass, and dry-run sandbox interception.
 
+use crate::error::AppError;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
-use crate::error::AppError;
 
 /// Default timeout duration for PowerShell script executions (30 seconds).
 pub const DEFAULT_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Captured execution result from a launched child process.
+#[derive(Debug)]
 pub struct ProcessOutput {
     /// Whether the process exited with an exit code of 0.
     pub success: bool,
@@ -75,14 +76,17 @@ pub fn run_powershell_script_timeout(
         // Return simulated success in sandbox mode to prevent host side-effects
         return Ok(ProcessOutput {
             success: true,
-            stdout: format!("[SANDBOX SIMULATION] Executed powershell script {} {:?}", script_path, args),
+            stdout: format!(
+                "[SANDBOX SIMULATION] Executed powershell script {} {:?}",
+                script_path, args
+            ),
             stderr: String::new(),
             exit_code: Some(0),
         });
     }
 
     let mut command_runner = Command::new("powershell.exe");
-    command_runner.args(&[
+    command_runner.args([
         "-NoProfile",
         "-NonInteractive",
         "-ExecutionPolicy",
@@ -194,7 +198,10 @@ pub fn run_command_binary(
     command_runner.args(args);
 
     let output_result = command_runner.output().map_err(|exec_err| {
-        AppError::process(format!("Failed to execute command '{}': {}", program, exec_err))
+        AppError::process(format!(
+            "Failed to execute command '{}': {}",
+            program, exec_err
+        ))
     })?;
 
     Ok(ProcessOutput {
@@ -283,7 +290,11 @@ mod tests {
         assert!(result.is_err(), "Script should have timed out");
         match result.unwrap_err() {
             AppError::ProcessError { message, .. } => {
-                assert!(message.contains("timed out"), "Error message should mention timeout: {}", message);
+                assert!(
+                    message.contains("timed out"),
+                    "Error message should mention timeout: {}",
+                    message
+                );
             }
             other => panic!("Expected ProcessError with timeout, got {:?}", other),
         }

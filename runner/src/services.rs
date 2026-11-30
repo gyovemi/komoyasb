@@ -100,10 +100,7 @@ pub fn wait_for_komorebi_pipe(timeout: Duration) -> bool {
     use windows::core::PCWSTR;
     use windows::Win32::System::Pipes::WaitNamedPipeW;
 
-    let pipe_name: Vec<u16> = r"\\.\pipe\komorebi"
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
+    let pipe_name: Vec<u16> = r"\\.\pipe\komorebi".encode_utf16().chain(Some(0)).collect();
 
     let start = Instant::now();
     let poll = Duration::from_millis(100);
@@ -154,9 +151,7 @@ fn kill_by_name(name: &str, dry_run: bool, ledger: &mut DryRunLedger) -> Result<
 
     // Also kill any stray instances by image name.
     let exe = format!("{name}.exe");
-    let _ = Command::new("taskkill")
-        .args(["/F", "/IM", &exe])
-        .output();
+    let _ = Command::new("taskkill").args(["/F", "/IM", &exe]).output();
 
     Ok(())
 }
@@ -211,7 +206,12 @@ fn start_komorebi(
         let sim_pid = 10000u32;
         ledger.record("start", "komorebi", &cmd_line, Some(sim_pid));
         // Simulate pipe readiness
-        ledger.record("pipe-ready", "komorebi", r"\\.\pipe\komorebi", Some(sim_pid));
+        ledger.record(
+            "pipe-ready",
+            "komorebi",
+            r"\\.\pipe\komorebi",
+            Some(sim_pid),
+        );
         return Ok(ServiceStatus {
             name: "komorebi".into(),
             started: true,
@@ -415,17 +415,19 @@ fn stop_service_inner(
 /// 3. WHKD
 /// 4. Flow Launcher (auxiliary / optional)
 /// 5. EarTrumpet (auxiliary / optional)
-pub fn start_full_stack(
-    paths: &RuntimePaths,
-    dry_run: bool,
-) -> Result<StackReport, RunnerError> {
+pub fn start_full_stack(paths: &RuntimePaths, dry_run: bool) -> Result<StackReport, RunnerError> {
     let mut ledger = DryRunLedger::default();
     let mut services = Vec::new();
 
     let t0 = Instant::now();
 
     // 1. Komorebi
-    services.push(start_service_inner("komorebi", paths, dry_run, &mut ledger)?);
+    services.push(start_service_inner(
+        "komorebi",
+        paths,
+        dry_run,
+        &mut ledger,
+    )?);
 
     // 2. YASB
     services.push(start_service_inner("yasb", paths, dry_run, &mut ledger)?);
@@ -507,10 +509,7 @@ pub fn get_service_status(name: &str) -> Result<ServiceInfo, RunnerError> {
 /// Return status for every managed service.
 pub fn get_all_service_statuses() -> Result<Vec<ServiceInfo>, RunnerError> {
     let names = &["komorebi", "yasb", "whkd", "Flow.Launcher", "EarTrumpet"];
-    names
-        .iter()
-        .map(|n| get_service_status(n))
-        .collect()
+    names.iter().map(|n| get_service_status(n)).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -599,17 +598,29 @@ fn process_memory_bytes(pid: u32) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use crate::config::RuntimePaths;
+    use std::path::PathBuf;
 
     fn dummy_paths() -> RuntimePaths {
         RuntimePaths {
-            komorebi_json: PathBuf::from(r"C:\Users\test\AppData\Roaming\komoyasb\configs\komorebi\komorebi.json"),
-            whkdrc: PathBuf::from(r"C:\Users\test\AppData\Roaming\komoyasb\configs\komorebi\whkdrc"),
-            yasb_config: PathBuf::from(r"C:\Users\test\AppData\Roaming\komoyasb\configs\yasb\config.yaml"),
-            yasb_styles: PathBuf::from(r"C:\Users\test\AppData\Roaming\komoyasb\configs\yasb\styles.css"),
-            flow_settings: PathBuf::from(r"C:\Users\test\AppData\Roaming\FlowLauncher\Settings\Settings.json"),
-            flow_theme: PathBuf::from(r"C:\Users\test\AppData\Roaming\FlowLauncher\Themes\komoyasb.xaml"),
+            komorebi_json: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\komoyasb\configs\komorebi\komorebi.json",
+            ),
+            whkdrc: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\komoyasb\configs\komorebi\whkdrc",
+            ),
+            yasb_config: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\komoyasb\configs\yasb\config.yaml",
+            ),
+            yasb_styles: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\komoyasb\configs\yasb\styles.css",
+            ),
+            flow_settings: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\FlowLauncher\Settings\Settings.json",
+            ),
+            flow_theme: PathBuf::from(
+                r"C:\Users\test\AppData\Roaming\FlowLauncher\Themes\komoyasb.xaml",
+            ),
         }
     }
 

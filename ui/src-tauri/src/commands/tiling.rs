@@ -3,9 +3,9 @@
 //! Provides transactional configuration loading, serialization, application float rules,
 //! and hotkey binding validation across virtual desktops and display boundaries.
 
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::State;
-use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -153,19 +153,31 @@ pub struct HotkeyConflict {
 
 /// Resolves the filesystem path to the Komorebi JSON configuration file.
 fn get_komorebi_config_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("komorebi").join("komorebi.json");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("komorebi")
+        .join("komorebi.json");
     state.resolve_path(&repo_path)
 }
 
 /// Resolves the filesystem path to the Komorebi application float rules YAML.
 fn get_applications_yaml_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("komorebi").join("applications.yaml");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("komorebi")
+        .join("applications.yaml");
     state.resolve_path(&repo_path)
 }
 
 /// Resolves the filesystem path to the WHKD hotkey configuration file.
 fn get_whkdrc_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("komorebi").join("whkdrc");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("komorebi")
+        .join("whkdrc");
     state.resolve_path(&repo_path)
 }
 
@@ -186,7 +198,16 @@ fn get_whkdrc_path(state: &AppState) -> PathBuf {
 /// Returns [`AppError::ParseError`] if JSON parsing fails.
 #[tauri::command]
 pub async fn load_komorebi_config(state: State<'_, AppState>) -> Result<KomorebiConfig, AppError> {
-    let target_path = get_komorebi_config_path(&state);
+    let shadow_path = get_komorebi_config_path(&state);
+    let target_path = if shadow_path.exists() || !state.sandbox.is_sandboxed {
+        shadow_path
+    } else {
+        state
+            .repo_root
+            .join("configs")
+            .join("komorebi")
+            .join("komorebi.json")
+    };
     let file_content = read_file_string(&target_path)?;
     Ok(serde_json::from_str::<KomorebiConfig>(&file_content)?)
 }
@@ -233,7 +254,9 @@ pub async fn save_komorebi_config(
 /// Returns [`AppError::IoError`] if the file cannot be read.
 /// Returns [`AppError::ParseError`] if YAML deserialization fails.
 #[tauri::command]
-pub async fn load_float_rules(state: State<'_, AppState>) -> Result<Vec<ApplicationRule>, AppError> {
+pub async fn load_float_rules(
+    state: State<'_, AppState>,
+) -> Result<Vec<ApplicationRule>, AppError> {
     let target_path = get_applications_yaml_path(&state);
     let file_content = read_file_string(&target_path)?;
     Ok(serde_yaml::from_str::<Vec<ApplicationRule>>(&file_content)?)
@@ -301,7 +324,10 @@ pub async fn load_hotkeys(state: State<'_, AppState>) -> Result<Vec<HotkeyBindin
             let key_combination = left_hand_side.trim();
             let command_string = right_hand_side.trim();
 
-            let combination_parts: Vec<&str> = key_combination.split('+').map(|segment| segment.trim()).collect();
+            let combination_parts: Vec<&str> = key_combination
+                .split('+')
+                .map(|segment| segment.trim())
+                .collect();
             let mut modifiers = Vec::new();
             let mut key = String::new();
 
@@ -314,7 +340,10 @@ pub async fn load_hotkeys(state: State<'_, AppState>) -> Result<Vec<HotkeyBindin
                 }
             }
 
-            let category = if command_string.contains("focus-workspace") || command_string.contains("move-to-workspace") || command_string.contains("cycle-workspace") {
+            let category = if command_string.contains("focus-workspace")
+                || command_string.contains("move-to-workspace")
+                || command_string.contains("cycle-workspace")
+            {
                 "workspace"
             } else if command_string.contains("focus") {
                 "navigation"
@@ -382,7 +411,11 @@ pub async fn save_hotkeys(
     }
 
     let serialized_content = config_lines.join("\n");
-    atomic_write_file(&target_path, &serialized_content, Some(ConfigFormat::Whkdrc))
+    atomic_write_file(
+        &target_path,
+        &serialized_content,
+        Some(ConfigFormat::Whkdrc),
+    )
 }
 
 /// Validates a list of hotkey bindings for duplicate key combinations.
@@ -400,12 +433,17 @@ pub async fn validate_hotkeys(
     hotkeys: Vec<HotkeyBinding>,
 ) -> Result<Vec<HotkeyConflict>, AppError> {
     let mut detected_conflicts = Vec::new();
-    let mut registered_bindings: std::collections::HashMap<String, HotkeyBinding> = std::collections::HashMap::new();
+    let mut registered_bindings: std::collections::HashMap<String, HotkeyBinding> =
+        std::collections::HashMap::new();
 
     for binding in hotkeys {
         let mut sorted_modifiers = binding.modifiers.clone();
         sorted_modifiers.sort();
-        let normalized_combination = format!("{}+{}", sorted_modifiers.join("+"), binding.key.to_lowercase());
+        let normalized_combination = format!(
+            "{}+{}",
+            sorted_modifiers.join("+"),
+            binding.key.to_lowercase()
+        );
 
         if let Some(existing_binding) = registered_bindings.get(&normalized_combination) {
             detected_conflicts.push(HotkeyConflict {

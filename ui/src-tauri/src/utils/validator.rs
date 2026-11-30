@@ -4,9 +4,9 @@
 //! enforces path confinement within repository and user profile roots,
 //! and sanitizes IPC input parameters against path-traversal and injection attacks.
 
+use crate::error::AppError;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use crate::error::AppError;
 
 /// Supported configuration formats for pre-write syntax validation.
 pub enum ConfigFormat {
@@ -282,7 +282,11 @@ pub fn validate_safe_name(name: &str) -> Result<(), AppError> {
         return Err(AppError::validation("Name cannot be empty"));
     }
 
-    if trimmed.contains("..") || trimmed.contains('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+    if trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
         return Err(AppError::sandbox(format!(
             "Path traversal or directory separator detected in name: '{}'",
             name
@@ -296,7 +300,10 @@ pub fn validate_safe_name(name: &str) -> Result<(), AppError> {
         )));
     }
 
-    if !trimmed.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.') {
+    if !trimmed
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.')
+    {
         return Err(AppError::validation(format!(
             "Name contains invalid characters: '{}'. Only alphanumeric, spaces, dashes, underscores, and dots are permitted.",
             name
@@ -327,13 +334,7 @@ pub fn validate_mod_id(mod_id: &str) -> Result<(), AppError> {
 }
 
 /// Allowed performance profile names.
-pub const ALLOWED_PROFILES: &[&str] = &[
-    "ultra-low",
-    "balanced",
-    "visual-rich",
-    "gaming",
-    "custom",
-];
+pub const ALLOWED_PROFILES: &[&str] = &["ultra-low", "balanced", "visual-rich", "gaming", "custom"];
 
 /// Validates a performance profile name against the strict whitelist.
 pub fn validate_performance_profile(profile: &str) -> Result<(), AppError> {
@@ -424,7 +425,8 @@ mod tests {
 
     #[test]
     fn test_whkdrc_validation() {
-        let valid_bindings = "# Comment\nalt + h : komorebic focus left\n\nalt + 1 : komorebic focus-workspace 0";
+        let valid_bindings =
+            "# Comment\nalt + h : komorebic focus left\n\nalt + 1 : komorebic focus-workspace 0";
         assert!(validate_syntax(valid_bindings, ConfigFormat::Whkdrc).is_ok());
 
         let invalid_missing_delimiter = "alt + h komorebic focus left";
@@ -492,7 +494,8 @@ alt + shift + enter : komorebic toggle-monocle
 
     #[test]
     fn test_whkdrc_validation_line_number_reported_accurately() {
-        let content = "# Line 1\n# Line 2\nalt + h : komorebic focus left\ncorrupted line 4 with no colon\n";
+        let content =
+            "# Line 1\n# Line 2\nalt + h : komorebic focus left\ncorrupted line 4 with no colon\n";
         let result = validate_syntax(content, ConfigFormat::Whkdrc);
         assert!(result.is_err());
         match result.unwrap_err() {

@@ -48,12 +48,7 @@ pub fn extract_embedded_defaults(
 
     // Materialize performance.json
     let perf_dest = target_dir.join("performance.json");
-    write_bytes(
-        &perf_dest,
-        EMBEDDED_PERF.as_bytes(),
-        force,
-        &mut report,
-    );
+    write_bytes(&perf_dest, EMBEDDED_PERF.as_bytes(), force, &mut report);
 
     Ok(report)
 }
@@ -143,15 +138,21 @@ mod tests {
     #[test]
     fn test_extract_creates_performance_json() {
         let tmp = TempDir::new().expect("tempdir");
-        let report = extract_embedded_defaults(tmp.path(), false)
-            .expect("extract should succeed");
+        let report = extract_embedded_defaults(tmp.path(), false).expect("extract should succeed");
         let perf = tmp.path().join("performance.json");
         assert!(perf.exists(), "performance.json should be materialized");
         // Check content is valid JSON with known key
         let content = std::fs::read_to_string(&perf).unwrap();
-        assert!(content.contains("active_profile"), "should contain active_profile key");
+        assert!(
+            content.contains("active_profile"),
+            "should contain active_profile key"
+        );
         // report errors must be empty
-        assert!(report.errors.is_empty(), "no errors expected: {:?}", report.errors);
+        assert!(
+            report.errors.is_empty(),
+            "no errors expected: {:?}",
+            report.errors
+        );
     }
 
     #[test]
@@ -160,8 +161,7 @@ mod tests {
         let perf_path = tmp.path().join("performance.json");
         std::fs::write(&perf_path, b"sentinel").unwrap();
 
-        let report = extract_embedded_defaults(tmp.path(), false)
-            .expect("extract should succeed");
+        let report = extract_embedded_defaults(tmp.path(), false).expect("extract should succeed");
         // The sentinel file should be in skipped
         assert!(
             report.skipped.iter().any(|p| p == &perf_path),
@@ -178,12 +178,14 @@ mod tests {
         let perf_path = tmp.path().join("performance.json");
         std::fs::write(&perf_path, b"sentinel").unwrap();
 
-        let report = extract_embedded_defaults(tmp.path(), true)
-            .expect("extract should succeed");
+        let report = extract_embedded_defaults(tmp.path(), true).expect("extract should succeed");
         assert!(report.errors.is_empty());
         // Content must now be the embedded version
         let content = std::fs::read_to_string(&perf_path).unwrap();
-        assert!(content.contains("active_profile"), "should contain embedded content");
+        assert!(
+            content.contains("active_profile"),
+            "should contain embedded content"
+        );
     }
 
     #[test]

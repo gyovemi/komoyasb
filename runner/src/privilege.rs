@@ -2,16 +2,14 @@
 
 use std::path::PathBuf;
 
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::Security::{
-    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
-};
+use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER, KEY_SET_VALUE,
-    KEY_QUERY_VALUE, REG_SZ,
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY_CURRENT_USER,
+    KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::core::PCWSTR;
 
 use crate::config::RunnerError;
 
@@ -124,14 +122,8 @@ unsafe fn reg_set_string(subkey: &str, value_name: &str, data: &str) -> Result<(
 
     let _guard = RegKeyGuard(hkey);
 
-    RegSetValueExW(
-        hkey,
-        PCWSTR(value_w.as_ptr()),
-        0,
-        REG_SZ,
-        Some(&data_bytes),
-    )
-    .map_err(|e| RunnerError::Other(format!("RegSetValueExW failed: {e}")))?;
+    RegSetValueExW(hkey, PCWSTR(value_w.as_ptr()), 0, REG_SZ, Some(&data_bytes))
+        .map_err(|e| RunnerError::Other(format!("RegSetValueExW failed: {e}")))?;
 
     Ok(())
 }
@@ -224,6 +216,10 @@ mod tests {
     #[test]
     fn test_current_exe_path() {
         let path = current_exe_path().unwrap();
-        assert!(path.exists(), "current exe should exist: {}", path.display());
+        assert!(
+            path.exists(),
+            "current exe should exist: {}",
+            path.display()
+        );
     }
 }

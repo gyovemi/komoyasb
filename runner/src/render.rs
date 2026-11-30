@@ -23,11 +23,11 @@ use uuid::Uuid;
 use crate::config::{RunnerError, RuntimeConfig};
 
 #[cfg(windows)]
+use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
-#[cfg(windows)]
-use windows::core::PCWSTR;
 
 // ---------------------------------------------------------------------------
 // Token flattening
@@ -59,7 +59,14 @@ fn flatten_inner(value: &serde_json::Value, key: &str, map: &mut HashMap<String,
             }
         }
         serde_json::Value::Bool(b) => {
-            map.insert(key.to_string(), if *b { "true".to_string() } else { "false".to_string() });
+            map.insert(
+                key.to_string(),
+                if *b {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                },
+            );
         }
         serde_json::Value::Number(n) => {
             map.insert(key.to_string(), n.to_string());
@@ -184,7 +191,10 @@ pub fn expand_performance_tokens(
     }
 
     // Alias: perf.komorebi.unmanaged_behaviour -> perf.komorebi.unmanaged_window_operation_behaviour
-    if let Some(v) = tokens.get("perf.komorebi.unmanaged_window_operation_behaviour").cloned() {
+    if let Some(v) = tokens
+        .get("perf.komorebi.unmanaged_window_operation_behaviour")
+        .cloned()
+    {
         tokens.insert("perf.komorebi.unmanaged_behaviour".to_string(), v);
     }
 
@@ -247,7 +257,9 @@ fn apply_fallback_defaults(tokens: &mut HashMap<String, String>) {
         ("perf.yasb.transition_duration", "0.15s ease"),
     ];
     for (key, val) in defaults {
-        tokens.entry(key.to_string()).or_insert_with(|| val.to_string());
+        tokens
+            .entry(key.to_string())
+            .or_insert_with(|| val.to_string());
     }
 }
 
@@ -278,11 +290,7 @@ pub fn render_template(
 }
 
 /// Scan for `{{...}}` patterns and replace them. Unknown tokens → empty string.
-fn replace_tokens(
-    template: &str,
-    tokens: &HashMap<String, String>,
-    is_json: bool,
-) -> String {
+fn replace_tokens(template: &str, tokens: &HashMap<String, String>, is_json: bool) -> String {
     let mut out = String::with_capacity(template.len());
     let mut remaining = template;
 
@@ -388,13 +396,8 @@ fn move_file_atomic(src: &Path, dest: &Path) -> Result<(), RunnerError> {
     const BASE_DELAY_MS: u64 = 10;
 
     for attempt in 0..MAX_ATTEMPTS {
-        let res = unsafe {
-            MoveFileExW(
-                PCWSTR(src_wide.as_ptr()),
-                PCWSTR(dst_wide.as_ptr()),
-                flags,
-            )
-        };
+        let res =
+            unsafe { MoveFileExW(PCWSTR(src_wide.as_ptr()), PCWSTR(dst_wide.as_ptr()), flags) };
 
         match res {
             Ok(()) => return Ok(()),
@@ -680,11 +683,9 @@ pub fn sync_all_templates(
         let ledger_json = serde_json::to_string_pretty(&ledger)
             .map_err(|e| RunnerError::json(ledger_path.clone(), e))?;
         if let Some(parent) = ledger_path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| RunnerError::io(parent.to_path_buf(), e))?;
+            std::fs::create_dir_all(parent).map_err(|e| RunnerError::io(parent, e))?;
         }
-        std::fs::write(&ledger_path, ledger_json)
-            .map_err(|e| RunnerError::io(ledger_path, e))?;
+        std::fs::write(&ledger_path, ledger_json).map_err(|e| RunnerError::io(ledger_path, e))?;
     }
 
     report.rendered = report
@@ -784,7 +785,10 @@ mod tests {
     #[test]
     fn test_no_expansion_for_non_color_keys() {
         let mut tokens = HashMap::new();
-        tokens.insert("typography.font_family".to_string(), "#NotAColor".to_string());
+        tokens.insert(
+            "typography.font_family".to_string(),
+            "#NotAColor".to_string(),
+        );
         expand_computed_tokens(&mut tokens);
         // Should not add .rgb for non-colors.* keys
         assert!(!tokens.contains_key("typography.font_family.rgb"));
@@ -812,7 +816,10 @@ mod tests {
         let mut tokens = HashMap::new();
         tokens.insert("path.value".to_string(), r#"C:\Users\"test""#.to_string());
         let result = render_template(r#"{"path": "{{path.value}}"}"#, &tokens, true);
-        assert!(result.contains(r#"C:\\Users\\"#), "backslash should be escaped");
+        assert!(
+            result.contains(r#"C:\\Users\\"#),
+            "backslash should be escaped"
+        );
         assert!(result.contains(r#"\""#), "quote should be escaped");
     }
 
@@ -960,7 +967,10 @@ mod tests {
 
         // ledger.json should exist in sandbox
         let ledger_path = sandbox.path().join("ledger.json");
-        assert!(ledger_path.exists(), "ledger.json should be created in sandbox");
+        assert!(
+            ledger_path.exists(),
+            "ledger.json should be created in sandbox"
+        );
 
         // The output file must NOT exist in original state root
         let orig_out = configs_dir.join("komorebi.json");

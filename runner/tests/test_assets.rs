@@ -1,6 +1,8 @@
 //! Integration tests for embedded asset extraction and integrity in komoyasb-run.
 
-use komoyasb_run::assets::{extract_embedded_defaults, EMBEDDED_CONFIGS, EMBEDDED_PERF, EMBEDDED_THEMES};
+use komoyasb_run::assets::{
+    extract_embedded_defaults, EMBEDDED_CONFIGS, EMBEDDED_PERF, EMBEDDED_THEMES,
+};
 use std::fs;
 use tempfile::tempdir;
 
@@ -23,27 +25,45 @@ fn test_extract_embedded_defaults_creates_all_expected_files() {
     );
 
     // Verify key configuration templates
-    let komorebi_tpl = target_dir.join("configs").join("komorebi").join("komorebi.json.template");
+    let komorebi_tpl = target_dir
+        .join("configs")
+        .join("komorebi")
+        .join("komorebi.json.template");
     assert!(komorebi_tpl.exists(), "Missing komorebi.json.template");
     assert!(fs::metadata(&komorebi_tpl).unwrap().len() > 0);
 
-    let whkd_tpl = target_dir.join("configs").join("komorebi").join("whkdrc.template");
+    let whkd_tpl = target_dir
+        .join("configs")
+        .join("komorebi")
+        .join("whkdrc.template");
     assert!(whkd_tpl.exists(), "Missing whkdrc.template");
     assert!(fs::metadata(&whkd_tpl).unwrap().len() > 0);
 
-    let apps_yaml = target_dir.join("configs").join("komorebi").join("applications.yaml");
+    let apps_yaml = target_dir
+        .join("configs")
+        .join("komorebi")
+        .join("applications.yaml");
     assert!(apps_yaml.exists(), "Missing applications.yaml");
     assert!(fs::metadata(&apps_yaml).unwrap().len() > 0);
 
-    let yasb_cfg_tpl = target_dir.join("configs").join("yasb").join("config.yaml.template");
+    let yasb_cfg_tpl = target_dir
+        .join("configs")
+        .join("yasb")
+        .join("config.yaml.template");
     assert!(yasb_cfg_tpl.exists(), "Missing config.yaml.template");
     assert!(fs::metadata(&yasb_cfg_tpl).unwrap().len() > 0);
 
-    let yasb_css_tpl = target_dir.join("configs").join("yasb").join("styles.css.template");
+    let yasb_css_tpl = target_dir
+        .join("configs")
+        .join("yasb")
+        .join("styles.css.template");
     assert!(yasb_css_tpl.exists(), "Missing styles.css.template");
     assert!(fs::metadata(&yasb_css_tpl).unwrap().len() > 0);
 
-    let flow_tpl = target_dir.join("configs").join("shell").join("flow_settings.json.template");
+    let flow_tpl = target_dir
+        .join("configs")
+        .join("shell")
+        .join("flow_settings.json.template");
     assert!(flow_tpl.exists(), "Missing flow_settings.json.template");
     assert!(fs::metadata(&flow_tpl).unwrap().len() > 0);
 
@@ -59,9 +79,17 @@ fn test_extract_embedded_defaults_creates_all_expected_files() {
     assert!(fs::metadata(&perf_json).unwrap().len() > 0);
 
     // Verify wallpapers
-    let dark_wp = target_dir.join("configs").join("polish").join("wallpapers").join("dark.png");
+    let dark_wp = target_dir
+        .join("configs")
+        .join("polish")
+        .join("wallpapers")
+        .join("dark.png");
     assert!(dark_wp.exists(), "Missing dark.png wallpaper");
-    let light_wp = target_dir.join("configs").join("polish").join("wallpapers").join("light.png");
+    let light_wp = target_dir
+        .join("configs")
+        .join("polish")
+        .join("wallpapers")
+        .join("light.png");
     assert!(light_wp.exists(), "Missing light.png wallpaper");
 
     // Verify nested directories do not get duplicated prefixes (AUD-008)
@@ -77,8 +105,8 @@ fn test_extract_no_overwrite_when_not_forced() {
     let target_dir = tmp.path();
 
     // First extraction
-    let report1 = extract_embedded_defaults(target_dir, false)
-        .expect("First extraction should succeed");
+    let report1 =
+        extract_embedded_defaults(target_dir, false).expect("First extraction should succeed");
     assert!(!report1.written.is_empty());
 
     let target_theme = target_dir.join("themes").join("dark.json");
@@ -89,8 +117,8 @@ fn test_extract_no_overwrite_when_not_forced() {
     fs::write(&target_theme, sentinel_content).expect("Failed to write sentinel");
 
     // Second extraction without force
-    let report2 = extract_embedded_defaults(target_dir, false)
-        .expect("Second extraction should succeed");
+    let report2 =
+        extract_embedded_defaults(target_dir, false).expect("Second extraction should succeed");
 
     assert!(
         report2.skipped.contains(&target_theme),
@@ -118,8 +146,8 @@ fn test_extract_force_overwrites_existing_files() {
     fs::write(&target_theme, sentinel_content).expect("Failed to write sentinel");
 
     // Second extraction WITH force = true
-    let report_force = extract_embedded_defaults(target_dir, true)
-        .expect("Forced extraction should succeed");
+    let report_force =
+        extract_embedded_defaults(target_dir, true).expect("Forced extraction should succeed");
 
     assert!(
         report_force.written.contains(&target_theme),
@@ -148,14 +176,11 @@ fn test_embedded_dir_structures_and_validity() {
         EMBEDDED_THEMES.files().count() > 0,
         "EMBEDDED_THEMES is empty"
     );
-    assert!(
-        !EMBEDDED_PERF.is_empty(),
-        "EMBEDDED_PERF is empty"
-    );
+    assert!(!EMBEDDED_PERF.is_empty(), "EMBEDDED_PERF is empty");
 
     // Verify performance.json parse
-    let perf_val: serde_json::Value = serde_json::from_str(EMBEDDED_PERF)
-        .expect("EMBEDDED_PERF should parse as valid JSON");
+    let perf_val: serde_json::Value =
+        serde_json::from_str(EMBEDDED_PERF).expect("EMBEDDED_PERF should parse as valid JSON");
     assert!(perf_val.get("profiles").is_some());
     assert!(perf_val.get("active_profile").is_some());
 
@@ -163,15 +188,15 @@ fn test_embedded_dir_structures_and_validity() {
     let dark_file = EMBEDDED_THEMES
         .get_file("dark.json")
         .expect("dark.json must exist in EMBEDDED_THEMES");
-    let dark_val: serde_json::Value = serde_json::from_slice(dark_file.contents())
-        .expect("dark.json must parse as valid JSON");
+    let dark_val: serde_json::Value =
+        serde_json::from_slice(dark_file.contents()).expect("dark.json must parse as valid JSON");
     assert!(dark_val.get("colors").is_some());
 
     // Verify light.json parse
     let light_file = EMBEDDED_THEMES
         .get_file("light.json")
         .expect("light.json must exist in EMBEDDED_THEMES");
-    let light_val: serde_json::Value = serde_json::from_slice(light_file.contents())
-        .expect("light.json must parse as valid JSON");
+    let light_val: serde_json::Value =
+        serde_json::from_slice(light_file.contents()).expect("light.json must parse as valid JSON");
     assert!(light_val.get("colors").is_some());
 }

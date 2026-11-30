@@ -3,10 +3,12 @@
 //! Provides the primary runtime configuration for Komoyasb Control Center,
 //! registering state singletons and mounting Tauri IPC command handlers.
 
+use tauri::Manager;
+
+pub mod commands;
 pub mod error;
 pub mod state;
 pub mod utils;
-pub mod commands;
 
 pub use error::AppError;
 pub use state::AppState;
@@ -33,7 +35,6 @@ pub fn run() {
             commands::theme::save_theme,
             commands::theme::get_active_theme_name,
             commands::theme::set_active_theme,
-
             // Tiling commands
             commands::tiling::load_komorebi_config,
             commands::tiling::save_komorebi_config,
@@ -42,7 +43,6 @@ pub fn run() {
             commands::tiling::load_hotkeys,
             commands::tiling::save_hotkeys,
             commands::tiling::validate_hotkeys,
-
             // Statusbar commands
             commands::statusbar::load_yasb_config,
             commands::statusbar::save_yasb_config,
@@ -52,18 +52,15 @@ pub fn run() {
             commands::statusbar::save_fluentflyout_config,
             commands::statusbar::get_eartrumpet_config,
             commands::statusbar::set_eartrumpet_config,
-
             // Mods commands
             commands::mods::load_flow_settings,
             commands::mods::save_flow_settings,
             commands::mods::get_windhawk_mods,
             commands::mods::set_windhawk_mod_state,
-
             // Performance commands
             commands::performance::get_performance_config,
             commands::performance::set_performance_profile,
             commands::performance::save_performance_config,
-
             // System commands
             commands::system::check_deployment_status,
             commands::system::run_install_provisioning,

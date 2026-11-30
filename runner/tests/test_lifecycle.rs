@@ -32,12 +32,19 @@ fn test_cli_parsing_distinct_actions() {
         (vec!["--status".to_string()], Action::Status),
         (vec!["--sync".to_string()], Action::Sync),
         (vec!["--ui".to_string()], Action::Ui),
-        (vec!["--register-startup".to_string()], Action::RegisterStartup),
-        (vec!["--unregister-startup".to_string()], Action::UnregisterStartup),
+        (
+            vec!["--register-startup".to_string()],
+            Action::RegisterStartup,
+        ),
+        (
+            vec!["--unregister-startup".to_string()],
+            Action::UnregisterStartup,
+        ),
     ];
 
     for (args, expected_action) in cases {
-        let opts = parse_args_from(&args).unwrap_or_else(|e| panic!("Failed parsing {:?}: {e}", args));
+        let opts =
+            parse_args_from(&args).unwrap_or_else(|e| panic!("Failed parsing {:?}: {e}", args));
         assert_eq!(opts.action, expected_action, "Mismatch for args {:?}", args);
     }
 }
@@ -65,7 +72,10 @@ fn test_cli_parsing_options_and_flags() {
     assert_eq!(opts.service.as_deref(), Some("komorebi"));
     assert!(opts.no_admin);
     assert!(opts.dry_run);
-    assert_eq!(opts.ledger_path, Some(PathBuf::from("C:\\temp\\ledger.json")));
+    assert_eq!(
+        opts.ledger_path,
+        Some(PathBuf::from("C:\\temp\\ledger.json"))
+    );
 }
 
 #[test]
@@ -170,7 +180,10 @@ fn test_lifecycle_full_stack_dry_run() {
 
     // Stop full stack in dry-run mode
     let stop_report = stop_full_stack(true);
-    assert!(stop_report.is_ok(), "stop_full_stack in dry run should succeed");
+    assert!(
+        stop_report.is_ok(),
+        "stop_full_stack in dry run should succeed"
+    );
 }
 
 #[test]

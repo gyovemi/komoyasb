@@ -3,10 +3,10 @@
 //! Provides transactional management of YASB Reborn YAML/CSS configurations,
 //! FluentFlyout layout and appearance settings, and EarTrumpet registry definitions.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::State;
-use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -361,19 +361,31 @@ pub struct EarTrumpetConfig {
 
 /// Resolves the filesystem path to YASB `config.yaml`.
 fn get_yasb_config_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("yasb").join("config.yaml");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("yasb")
+        .join("config.yaml");
     state.resolve_path(&repo_path)
 }
 
 /// Resolves the filesystem path to YASB `styles.css`.
 fn get_yasb_css_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("yasb").join("styles.css");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("yasb")
+        .join("styles.css");
     state.resolve_path(&repo_path)
 }
 
 /// Resolves the filesystem path to FluentFlyout configuration JSON.
 fn get_fluentflyout_config_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("polish").join("fluentflyout_config.json");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("polish")
+        .join("fluentflyout_config.json");
     state.resolve_path(&repo_path)
 }
 
@@ -531,7 +543,13 @@ pub async fn get_eartrumpet_config(
     state: State<'_, AppState>,
 ) -> Result<EarTrumpetConfig, AppError> {
     // If in sandbox mode or reading fails, inspect staging reg file
-    let registry_file_path = state.resolve_path(&state.repo_root.join("configs").join("polish").join("eartrumpet_settings.reg"));
+    let registry_file_path = state.resolve_path(
+        &state
+            .repo_root
+            .join("configs")
+            .join("polish")
+            .join("eartrumpet_settings.reg"),
+    );
     if registry_file_path.exists() {
         let registry_content = read_file_string(&registry_file_path).unwrap_or_default();
         return Ok(EarTrumpetConfig {
@@ -544,9 +562,12 @@ pub async fn get_eartrumpet_config(
             } else {
                 "Light".to_string()
             },
-            show_volume_peak_meter: registry_content.contains("\"ShowVolumePeakMeter\"=dword:00000001"),
-            show_playback_devices: registry_content.contains("\"ShowPlaybackDevices\"=dword:00000001"),
-            show_recording_devices: registry_content.contains("\"ShowRecordingDevices\"=dword:00000001"),
+            show_volume_peak_meter: registry_content
+                .contains("\"ShowVolumePeakMeter\"=dword:00000001"),
+            show_playback_devices: registry_content
+                .contains("\"ShowPlaybackDevices\"=dword:00000001"),
+            show_recording_devices: registry_content
+                .contains("\"ShowRecordingDevices\"=dword:00000001"),
             show_app_icons: registry_content.contains("\"ShowAppIcons\"=dword:00000001"),
             expand_all: registry_content.contains("\"ExpandAll\"=dword:00000001"),
             is_promoted_in_tray: registry_content.contains("\"IsPromoted\"=dword:00000001"),
@@ -588,7 +609,13 @@ pub async fn set_eartrumpet_config(
 ) -> Result<(), AppError> {
     validate_eartrumpet_theme(&config.theme)?;
 
-    let registry_file_path = state.resolve_path(&state.repo_root.join("configs").join("polish").join("eartrumpet_settings.reg"));
+    let registry_file_path = state.resolve_path(
+        &state
+            .repo_root
+            .join("configs")
+            .join("polish")
+            .join("eartrumpet_settings.reg"),
+    );
     let registry_file_content = format!(
         "Windows Registry Editor Version 5.00\r\n\r\n\
         [HKEY_CURRENT_USER\\Software\\File-New-Project\\EarTrumpet]\r\n\

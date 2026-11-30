@@ -49,8 +49,8 @@ fn test_dryrun_sandbox_isolation_zero_host_mutations() {
     );
 
     let ledger_content = fs::read_to_string(&ledger_path).expect("read ledger.json");
-    let ledger_val: serde_json::Value = serde_json::from_str(&ledger_content)
-        .expect("ledger.json must parse as valid JSON");
+    let ledger_val: serde_json::Value =
+        serde_json::from_str(&ledger_content).expect("ledger.json must parse as valid JSON");
 
     assert!(
         ledger_val.get("timestamp").is_some(),
@@ -88,7 +88,11 @@ fn test_external_standalone_zero_repo_independence() {
         }
     };
 
-    assert!(bin_path.exists(), "Binary path does not exist: {:?}", bin_path);
+    assert!(
+        bin_path.exists(),
+        "Binary path does not exist: {:?}",
+        bin_path
+    );
 
     // Create an isolated temp directory completely outside repo
     let isolated_dir = tempdir().expect("Failed to create isolated temp directory");
@@ -109,12 +113,16 @@ fn test_external_standalone_zero_repo_independence() {
         .status();
 
     if let Ok(status) = help_status {
-        assert!(status.success(), "--help returned non-zero exit code: {:?}", status);
+        assert!(
+            status.success(),
+            "--help returned non-zero exit code: {:?}",
+            status
+        );
     }
 
     // 2. Verify --dry-run from C:\Windows\System32
     let dryrun_status = Command::new(&isolated_exe)
-        .args(&["--dry-run", "--status"])
+        .args(["--dry-run", "--status"])
         .current_dir("C:\\Windows\\System32")
         .env("UI_SANDBOX_DIR", sandbox_path_str)
         .status();
@@ -129,7 +137,7 @@ fn test_external_standalone_zero_repo_independence() {
 
     // 3. Verify --no-admin --dry-run zero-repo execution
     let no_admin_status = Command::new(&isolated_exe)
-        .args(&["--no-admin", "--dry-run", "--sync"])
+        .args(["--no-admin", "--dry-run", "--sync"])
         .current_dir("C:\\Windows\\System32")
         .env("UI_SANDBOX_DIR", sandbox_path_str)
         .status();
@@ -178,11 +186,5 @@ fn find_runner_binary() -> Option<PathBuf> {
         PathBuf::from("target/debug/komoyasb-run.exe"),
     ];
 
-    for candidate in candidates {
-        if candidate.exists() {
-            return Some(candidate);
-        }
-    }
-
-    None
+    candidates.into_iter().find(|candidate| candidate.exists())
 }

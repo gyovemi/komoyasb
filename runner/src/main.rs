@@ -72,7 +72,9 @@ fn run() -> Result<(), RunnerError> {
 
 fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
     let rootless = is_rootless(opts.no_admin);
-    let sandbox = std::env::var("UI_SANDBOX_DIR").ok().map(std::path::PathBuf::from);
+    let sandbox = std::env::var("UI_SANDBOX_DIR")
+        .ok()
+        .map(std::path::PathBuf::from);
     let dry_run = opts.dry_run || sandbox.is_some();
 
     let paths = resolve_runtime_paths(sandbox.as_deref())?;
@@ -116,9 +118,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
                             "{} {} (pid {})",
                             "started".green().bold(),
                             svc.name,
-                            svc.pid
-                                .map(|p| p.to_string())
-                                .unwrap_or_else(|| "?".into())
+                            svc.pid.map(|p| p.to_string()).unwrap_or_else(|| "?".into())
                         );
                     } else {
                         println!("{} {} (not found / skipped)", "skipped".yellow(), svc.name);
@@ -154,7 +154,11 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
             for svc in &report.services {
                 println!(
                     "  {} {}",
-                    if svc.started { "✓".green() } else { "✗".red() },
+                    if svc.started {
+                        "✓".green()
+                    } else {
+                        "✗".red()
+                    },
                     svc.name
                 );
             }
@@ -165,7 +169,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
         // ------------------------------------------------------------------
         Action::Status => {
             let statuses = get_all_service_statuses()?;
-            println!("{:<20} {:<8} {:<10} {}", "SERVICE", "RUNNING", "PID", "MEMORY");
+            println!("{:<20} {:<8} {:<10} MEMORY", "SERVICE", "RUNNING", "PID");
             println!("{}", "-".repeat(50));
             for s in statuses {
                 let pid_str = s.pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into());
@@ -173,12 +177,11 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
                     .memory_bytes
                     .map(|b| format!("{:.1} MB", b as f64 / 1_048_576.0))
                     .unwrap_or_else(|| "-".into());
-                let running_str = if s.running {
-                    "yes".green()
-                } else {
-                    "no".red()
-                };
-                println!("{:<20} {:<8} {:<10} {}", s.name, running_str, pid_str, mem_str);
+                let running_str = if s.running { "yes".green() } else { "no".red() };
+                println!(
+                    "{:<20} {:<8} {:<10} {}",
+                    s.name, running_str, pid_str, mem_str
+                );
             }
         }
 
@@ -198,7 +201,12 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
             let written = report
                 .files
                 .iter()
-                .filter(|r| matches!(r.status, render::SyncStatus::Written | render::SyncStatus::DryRunWrite))
+                .filter(|r| {
+                    matches!(
+                        r.status,
+                        render::SyncStatus::Written | render::SyncStatus::DryRunWrite
+                    )
+                })
                 .count();
             let unchanged = report
                 .files
@@ -222,8 +230,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
                     let ledger_json = serde_json::to_string_pretty(&report)
                         .map_err(|e| RunnerError::Other(e.to_string()))?;
                     if let Some(parent) = ledger_path.parent() {
-                        std::fs::create_dir_all(parent)
-                            .map_err(|e| RunnerError::io(parent, e))?;
+                        std::fs::create_dir_all(parent).map_err(|e| RunnerError::io(parent, e))?;
                     }
                     std::fs::write(ledger_path, ledger_json)
                         .map_err(|e| RunnerError::io(ledger_path, e))?;

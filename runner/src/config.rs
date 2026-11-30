@@ -110,7 +110,10 @@ pub fn resolve_runtime_paths(sandbox_root: Option<&Path>) -> Result<RuntimePaths
     let state_root = effective_state_root(sandbox_root)?;
 
     let paths = RuntimePaths {
-        komorebi_json: state_root.join("configs").join("komorebi").join("komorebi.json"),
+        komorebi_json: state_root
+            .join("configs")
+            .join("komorebi")
+            .join("komorebi.json"),
         whkdrc: state_root.join("configs").join("komorebi").join("whkdrc"),
         yasb_config: state_root.join("configs").join("yasb").join("config.yaml"),
         yasb_styles: state_root.join("configs").join("yasb").join("styles.css"),
@@ -172,7 +175,9 @@ pub fn load_theme_json(
     theme_name: &str,
 ) -> Result<serde_json::Value, RunnerError> {
     let path: PathBuf = if theme_name == "dark" || theme_name == "light" {
-        state_root.join("themes").join(format!("{}.json", theme_name))
+        state_root
+            .join("themes")
+            .join(format!("{}.json", theme_name))
     } else {
         // Treat as absolute/relative path; guard against traversal
         let candidate = PathBuf::from(theme_name);
@@ -180,10 +185,9 @@ pub fn load_theme_json(
         candidate
     };
 
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| RunnerError::io_path(&path, e))?;
-    let value: serde_json::Value = serde_json::from_str(&content)
-        .map_err(|e| RunnerError::json_path(&path, e))?;
+    let content = std::fs::read_to_string(&path).map_err(|e| RunnerError::io_path(&path, e))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&content).map_err(|e| RunnerError::json_path(&path, e))?;
     Ok(value)
 }
 
@@ -218,10 +222,9 @@ pub struct PerformanceConfig {
 /// Load `performance.json` from the state root.
 pub fn load_performance_config(state_root: &Path) -> Result<PerformanceConfig, RunnerError> {
     let path = state_root.join("performance.json");
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| RunnerError::io_path(&path, e))?;
-    let cfg: PerformanceConfig = serde_json::from_str(&content)
-        .map_err(|e| RunnerError::json_path(&path, e))?;
+    let content = std::fs::read_to_string(&path).map_err(|e| RunnerError::io_path(&path, e))?;
+    let cfg: PerformanceConfig =
+        serde_json::from_str(&content).map_err(|e| RunnerError::json_path(&path, e))?;
     Ok(cfg)
 }
 

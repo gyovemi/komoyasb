@@ -18,16 +18,18 @@ fn test_render_all_profiles_and_themes_zero_unrendered_tokens() {
     let state_root = tmp.path();
 
     // 1. Materialize embedded templates into tempdir
-    extract_embedded_defaults(state_root, false)
-        .expect("extract_embedded_defaults must succeed");
+    extract_embedded_defaults(state_root, false).expect("extract_embedded_defaults must succeed");
 
     for &theme in THEMES {
         for &profile in PRESETS {
             let config = RuntimeConfig::load(Some(theme), Some(profile), Some(state_root))
-                .unwrap_or_else(|e| panic!("Failed to load config for theme={theme}, profile={profile}: {e}"));
+                .unwrap_or_else(|e| {
+                    panic!("Failed to load config for theme={theme}, profile={profile}: {e}")
+                });
 
-            let report = sync_all_templates(&config, false, Some(state_root))
-                .unwrap_or_else(|e| panic!("sync_all_templates failed for theme={theme}, profile={profile}: {e}"));
+            let report = sync_all_templates(&config, false, Some(state_root)).unwrap_or_else(|e| {
+                panic!("sync_all_templates failed for theme={theme}, profile={profile}: {e}")
+            });
 
             assert_eq!(
                 report.errors, 0,
@@ -40,14 +42,23 @@ fn test_render_all_profiles_and_themes_zero_unrendered_tokens() {
             );
 
             // Verify rendered files have zero leftover tokens and valid syntax
-            let komorebi_json_path = state_root.join("configs").join("komorebi").join("komorebi.json");
-            assert!(komorebi_json_path.exists(), "komorebi.json must be rendered");
-            let komorebi_content = fs::read_to_string(&komorebi_json_path).expect("read komorebi.json");
+            let komorebi_json_path = state_root
+                .join("configs")
+                .join("komorebi")
+                .join("komorebi.json");
+            assert!(
+                komorebi_json_path.exists(),
+                "komorebi.json must be rendered"
+            );
+            let komorebi_content =
+                fs::read_to_string(&komorebi_json_path).expect("read komorebi.json");
             assert_no_unrendered_tokens(&komorebi_content, "komorebi.json", theme, profile);
 
             // Assert valid JSON
-            let _: serde_json::Value = serde_json::from_str(&komorebi_content)
-                .unwrap_or_else(|e| panic!("komorebi.json is invalid JSON ({theme}/{profile}): {e}"));
+            let _: serde_json::Value =
+                serde_json::from_str(&komorebi_content).unwrap_or_else(|e| {
+                    panic!("komorebi.json is invalid JSON ({theme}/{profile}): {e}")
+                });
 
             let whkdrc_path = state_root.join("configs").join("komorebi").join("whkdrc");
             assert!(whkdrc_path.exists(), "whkdrc must be rendered");
@@ -56,24 +67,34 @@ fn test_render_all_profiles_and_themes_zero_unrendered_tokens() {
 
             let yasb_yaml_path = state_root.join("configs").join("yasb").join("config.yaml");
             assert!(yasb_yaml_path.exists(), "config.yaml must be rendered");
-            let yasb_yaml_content = fs::read_to_string(&yasb_yaml_path).expect("read yasb config.yaml");
+            let yasb_yaml_content =
+                fs::read_to_string(&yasb_yaml_path).expect("read yasb config.yaml");
             assert_no_unrendered_tokens(&yasb_yaml_content, "config.yaml", theme, profile);
 
             // Assert valid YAML
-            let _: serde_yaml::Value = serde_yaml::from_str(&yasb_yaml_content)
-                .unwrap_or_else(|e| panic!("yasb config.yaml is invalid YAML ({theme}/{profile}): {e}"));
+            let _: serde_yaml::Value =
+                serde_yaml::from_str(&yasb_yaml_content).unwrap_or_else(|e| {
+                    panic!("yasb config.yaml is invalid YAML ({theme}/{profile}): {e}")
+                });
 
             let yasb_css_path = state_root.join("configs").join("yasb").join("styles.css");
             assert!(yasb_css_path.exists(), "styles.css must be rendered");
-            let yasb_css_content = fs::read_to_string(&yasb_css_path).expect("read yasb styles.css");
+            let yasb_css_content =
+                fs::read_to_string(&yasb_css_path).expect("read yasb styles.css");
             assert_no_unrendered_tokens(&yasb_css_content, "styles.css", theme, profile);
 
-            let flow_settings_path = state_root.join("configs").join("shell").join("flow_settings.json");
+            let flow_settings_path = state_root
+                .join("configs")
+                .join("shell")
+                .join("flow_settings.json");
             if flow_settings_path.exists() {
-                let flow_content = fs::read_to_string(&flow_settings_path).expect("read flow_settings.json");
+                let flow_content =
+                    fs::read_to_string(&flow_settings_path).expect("read flow_settings.json");
                 assert_no_unrendered_tokens(&flow_content, "flow_settings.json", theme, profile);
-                let _: serde_json::Value = serde_json::from_str(&flow_content)
-                    .unwrap_or_else(|e| panic!("flow_settings.json is invalid JSON ({theme}/{profile}): {e}"));
+                let _: serde_json::Value =
+                    serde_json::from_str(&flow_content).unwrap_or_else(|e| {
+                        panic!("flow_settings.json is invalid JSON ({theme}/{profile}): {e}")
+                    });
             }
         }
     }
@@ -155,8 +176,8 @@ fn test_json_escaping_in_render_template() {
     );
 
     // Parse as valid JSON
-    let parsed: serde_json::Value = serde_json::from_str(&rendered_json)
-        .expect("Rendered output must be valid JSON");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&rendered_json).expect("Rendered output must be valid JSON");
     assert_eq!(
         parsed["path"].as_str().unwrap(),
         r"C:\Users\User\AppData\komoyasb\test"

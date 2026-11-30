@@ -21,7 +21,7 @@
         "fullscreen": false,
         "decorations": true,
         "transparent": true,
-        "effects": {
+        "windowEffects": {
           "effects": ["mica"],
           "state": "active",
           "radius": 8.0

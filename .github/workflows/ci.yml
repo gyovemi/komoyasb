@@ -39,6 +39,7 @@ jobs:
       - name: Run PowerShell Pester Test Suite
         shell: pwsh
         run: |
+          Import-Module Pester -MinimumVersion 5.5.0 -Force
           $config = [PesterConfiguration]::Default
           $config.Run.Path = './tests/powershell'
           $config.Run.PassThru = $true
@@ -62,7 +63,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 12
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

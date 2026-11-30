@@ -139,19 +139,19 @@ pub fn parse_args_from(args: &[String]) -> Result<CliOptions, RunnerError> {
             "--dry-run" => opts.dry_run = true,
             "--theme" | "-t" => {
                 i += 1;
-                opts.theme = Some(next_value(&args, i, "--theme")?);
+                opts.theme = Some(next_value(args, i, "--theme")?);
             }
             "--profile" | "-p" => {
                 i += 1;
-                opts.profile = Some(next_value(&args, i, "--profile")?);
+                opts.profile = Some(next_value(args, i, "--profile")?);
             }
             "--service" | "-s" => {
                 i += 1;
-                opts.service = Some(next_value(&args, i, "--service")?);
+                opts.service = Some(next_value(args, i, "--service")?);
             }
             "--ledger" => {
                 i += 1;
-                let raw = next_value(&args, i, "--ledger")?;
+                let raw = next_value(args, i, "--ledger")?;
                 opts.ledger_path = Some(sanitize_ledger_path(raw)?);
             }
             other => {
@@ -298,11 +298,9 @@ mod tests {
 
     #[test]
     fn test_ledger_option() {
-        let opts = parse_args_from(&args(&["--dry-run", "--ledger", "output/ledger.json"])).unwrap();
-        assert_eq!(
-            opts.ledger_path,
-            Some(PathBuf::from("output/ledger.json"))
-        );
+        let opts =
+            parse_args_from(&args(&["--dry-run", "--ledger", "output/ledger.json"])).unwrap();
+        assert_eq!(opts.ledger_path, Some(PathBuf::from("output/ledger.json")));
     }
 
     #[test]
