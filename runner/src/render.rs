@@ -829,6 +829,7 @@ mod tests {
         // Simulate a template where }} is missing (literal {{token}} survived)
         let rendered = "prefix {{broken}";
         // find }} missing → shouldn't trigger error (no closing }} means it was treated literally)
+        assert!(validate_no_leftover_tokens(rendered).is_ok());
         // But a valid {{token}} with no replacement should produce empty string, not leftover
         // This test verifies the validator itself with a manually crafted string
         let with_leftover = "text {{leftover}} end";

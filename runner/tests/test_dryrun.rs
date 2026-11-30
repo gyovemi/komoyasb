@@ -1,7 +1,7 @@
 //! Integration tests verifying --dry-run sandbox isolation and external standalone zero-repo execution.
 
 use komoyasb_run::assets::extract_embedded_defaults;
-use komoyasb_run::config::{resolve_runtime_paths, RuntimeConfig};
+use komoyasb_run::config::RuntimeConfig;
 use komoyasb_run::render::sync_all_templates;
 use std::collections::HashSet;
 use std::fs;

@@ -186,7 +186,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
         // Sync only
         // ------------------------------------------------------------------
         Action::Sync => {
-            if !dry_run {
+            if !dry_run || sandbox.is_some() {
                 let _ = assets::extract_embedded_defaults(&state_root, false);
             }
             let cfg = RuntimeConfig::load(
