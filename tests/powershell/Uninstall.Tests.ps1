@@ -43,7 +43,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $backupKomorebi = Join-Path $backupDir "komorebi.json.backup"
             [System.IO.File]::WriteAllText($backupKomorebi, '{"original":true}', [System.Text.Encoding]::UTF8)
 
-            $liveOriginalPath = "C:\Users\gyove\.config\komorebi\komorebi.json"
+            $liveOriginalPath = Join-Path $env:USERPROFILE ".config\komorebi\komorebi.json"
             $manifest = @{
                 Timestamp = "20261122_120000"
                 Backups = @(
@@ -82,7 +82,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $backupYasb = Join-Path $backupDir "config.yaml.backup"
             [System.IO.File]::WriteAllText($backupYasb, "watch: true", [System.Text.Encoding]::UTF8)
 
-            $liveOriginalPath = "C:\Users\gyove\.config\yasb\config.yaml"
+            $liveOriginalPath = Join-Path $env:USERPROFILE ".config\yasb\config.yaml"
             $manifest = @{
                 Timestamp = "custom"
                 Backups = @(
@@ -230,7 +230,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $manifest = @{
                 Timestamp = "dry"
                 Backups = @(
-                    @{ Original = "C:\dummy\target.json"; Backup = $backupFile }
+                    @{ Original = (Join-Path $env:USERPROFILE ".config\komorebi\komorebi.json"); Backup = $backupFile }
                 )
             }
             [System.IO.File]::WriteAllText((Join-Path $backupDir "manifest.json"), ($manifest | ConvertTo-Json), [System.Text.Encoding]::UTF8)
@@ -267,7 +267,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $corruptManifestPath = Join-Path $backupDir "manifest.json"
             [System.IO.File]::WriteAllText($corruptManifestPath, '{"Timestamp": "20261122", "Backups": [', [System.Text.UTF8Encoding]::new($false))
 
-            $runtimeTarget = Resolve-TargetPath -Path "C:\Users\gyove\.config\komorebi\komorebi.json" -Mode "Write"
+            $runtimeTarget = Resolve-TargetPath -Path (Join-Path $env:USERPROFILE ".config\komorebi\komorebi.json") -Mode "Write"
             [System.IO.Directory]::CreateDirectory((Split-Path -Parent $runtimeTarget)) | Out-Null
             [System.IO.File]::WriteAllText($runtimeTarget, "{}", [System.Text.UTF8Encoding]::new($false))
 
@@ -288,7 +288,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $emptyManifestPath = Join-Path $backupDir "manifest.json"
             [System.IO.File]::WriteAllText($emptyManifestPath, '', [System.Text.UTF8Encoding]::new($false))
 
-            $runtimeTarget = Resolve-TargetPath -Path "C:\Users\gyove\.config\yasb\config.yaml" -Mode "Write"
+            $runtimeTarget = Resolve-TargetPath -Path (Join-Path $env:USERPROFILE ".config\yasb\config.yaml") -Mode "Write"
             [System.IO.Directory]::CreateDirectory((Split-Path -Parent $runtimeTarget)) | Out-Null
             [System.IO.File]::WriteAllText($runtimeTarget, "watch: true", [System.Text.UTF8Encoding]::new($false))
 
@@ -309,7 +309,7 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $backupFile = Join-Path $backupDir "komorebi.json.bak"
             [System.IO.File]::WriteAllText($backupFile, '{"restored":true}', [System.Text.UTF8Encoding]::new($false))
 
-            $liveOriginal = "C:\Users\gyove\.config\komorebi\komorebi.json"
+            $liveOriginal = Join-Path $env:USERPROFILE ".config\komorebi\komorebi.json"
             $manifestContent = @"
 {
   "Timestamp": "20261122_single",
@@ -326,6 +326,74 @@ Describe "uninstall.ps1 Unit & Integration Tests" {
             $restoredVirtual = Resolve-TargetPath -Path $liveOriginal -Mode "Exists"
             (Test-Path -LiteralPath $restoredVirtual) | Should -BeTrue
             (Get-Content -LiteralPath $restoredVirtual -Raw) | Should -Match '"restored":true'
+        }
+    }
+
+    Context "Security Boundary & Manifest Allowlist Enforcement (AUD-011)" {
+        It "Rejects -BackupDir pointing to a sibling directory of USERPROFILE" {
+            $testDir = (Get-PSDrive TestDrive).Root
+            $sandboxDir = Join-Path $testDir "uninstall-shadow-sibling-backupdir"
+            $siblingBackupDir = "$($env:USERPROFILE)_evil\backup"
+            $uninstallScript = Join-Path $repoRoot "uninstall.ps1"
+
+            { & $uninstallScript -DryRun -SandboxRoot $sandboxDir -KeepSandbox -BackupDir $siblingBackupDir } | Should -Throw "*Security violation*"
+        }
+
+        It "Skips manifest entries whose Original path is outside allowed config directories" {
+            $testDir = (Get-PSDrive TestDrive).Root
+            $sandboxDir = Join-Path $testDir "uninstall-shadow-allowlist"
+            Initialize-ShadowContext -ShadowRoot $sandboxDir -KeepSandbox | Out-Null
+
+            $backupDir = Join-Path $sandboxDir "backups\malicious"
+            [System.IO.Directory]::CreateDirectory($backupDir) | Out-Null
+            $backupFile = Join-Path $backupDir "payload.bak"
+            [System.IO.File]::WriteAllText($backupFile, "malicious", [System.Text.UTF8Encoding]::new($false))
+
+            $disallowedOriginal = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup\evil.bat"
+            $manifest = @{
+                Timestamp = "20261129_sec"
+                Backups   = @(
+                    @{ Original = $disallowedOriginal; Backup = $backupFile }
+                )
+            }
+            [System.IO.File]::WriteAllText((Join-Path $backupDir "manifest.json"), ($manifest | ConvertTo-Json -Depth 5), [System.Text.Encoding]::UTF8)
+
+            $uninstallScript = Join-Path $repoRoot "uninstall.ps1"
+            & $uninstallScript -DryRun -SandboxRoot $sandboxDir -KeepSandbox -BackupDir $backupDir
+
+            $ledger = Export-ShadowLedger
+            $evilDiffs = @($ledger.fileDiffs | Where-Object { $_.targetLivePath -eq $disallowedOriginal })
+            $evilDiffs.Count | Should -Be 0
+        }
+
+        It "Skips manifest entries whose Backup file resides outside selectedBackupDir" {
+            $testDir = (Get-PSDrive TestDrive).Root
+            $sandboxDir = Join-Path $testDir "uninstall-shadow-outside-backup"
+            Initialize-ShadowContext -ShadowRoot $sandboxDir -KeepSandbox | Out-Null
+
+            $backupDir = Join-Path $sandboxDir "backups\selected"
+            $otherDir = Join-Path $sandboxDir "backups\other"
+            [System.IO.Directory]::CreateDirectory($backupDir) | Out-Null
+            [System.IO.Directory]::CreateDirectory($otherDir) | Out-Null
+
+            $outsideBackupFile = Join-Path $otherDir "komorebi.json.bak"
+            [System.IO.File]::WriteAllText($outsideBackupFile, '{"from":"outside"}', [System.Text.UTF8Encoding]::new($false))
+
+            $allowedOriginal = Join-Path $env:USERPROFILE ".config\komorebi\komorebi.json"
+            $manifest = @{
+                Timestamp = "20261129_outside"
+                Backups   = @(
+                    @{ Original = $allowedOriginal; Backup = $outsideBackupFile }
+                )
+            }
+            [System.IO.File]::WriteAllText((Join-Path $backupDir "manifest.json"), ($manifest | ConvertTo-Json -Depth 5), [System.Text.Encoding]::UTF8)
+
+            $uninstallScript = Join-Path $repoRoot "uninstall.ps1"
+            & $uninstallScript -DryRun -SandboxRoot $sandboxDir -KeepSandbox -BackupDir $backupDir
+
+            $ledger = Export-ShadowLedger
+            $restoredDiffs = @($ledger.fileDiffs | Where-Object { $_.targetLivePath -eq $allowedOriginal -and $_.changeType -ne "Deleted" })
+            $restoredDiffs.Count | Should -Be 0
         }
     }
 }

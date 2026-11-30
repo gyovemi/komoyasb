@@ -221,6 +221,32 @@ Describe "DryRunContext Module Unit Tests" {
             $script:ctx.Directories.UserProfile = "C:\EscapedPath"
             { Resolve-TargetPath -Path "C:\Users\gyove\test.txt" -Mode "Write" } | Should -Throw
         }
+
+        It "Does not match sibling directory of WorkspaceRoot or UserProfile as prefix (AUD-012)" {
+            $siblingWorkspacePath = "$($script:ctx.WorkspaceRoot)-sibling\file.txt"
+            $resolvedWs = Resolve-TargetPath -Path $siblingWorkspacePath -Mode "Write"
+            $resolvedWs.StartsWith($script:ctx.Directories.Workspace, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
+
+            $envUser = [System.Environment]::GetEnvironmentVariable("USERPROFILE")
+            $userBase = if ($envUser) { $envUser } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::UserProfile) }
+            $siblingUserPath = "$userBase-sibling\file.txt"
+            $resolvedUser = Resolve-TargetPath -Path $siblingUserPath -Mode "Write"
+            $resolvedUser.StartsWith($script:ctx.Directories.UserProfile, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeFalse
+            $resolvedUser.StartsWith($script:ctx.Directories.Fs, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+        }
+
+        It "Does not pass through sibling directory of ShadowRoot and enforces jail boundary (AUD-012)" {
+            $siblingShadowPath = "$($script:ctx.ShadowRoot)-evil\file.txt"
+            $resolved = Resolve-TargetPath -Path $siblingShadowPath -Mode "Write"
+            $resolved | Should -Not -Be ([System.IO.Path]::GetFullPath($siblingShadowPath))
+            $resolved.StartsWith($script:ctx.ShadowRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should -BeTrue
+
+            # Corrupted Directories pointing to ShadowRoot-evil must fail EnforceZeroMutation
+            $script:ctx.Directories.UserProfile = "$($script:ctx.ShadowRoot)-evil"
+            $envUser = [System.Environment]::GetEnvironmentVariable("USERPROFILE")
+            $userBase = if ($envUser) { $envUser } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::UserProfile) }
+            { Resolve-TargetPath -Path (Join-Path $userBase "test.txt") -Mode "Write" } | Should -Throw
+        }
     }
 
     Context "Invoke-SystemAction" {

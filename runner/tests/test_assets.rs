@@ -63,6 +63,12 @@ fn test_extract_embedded_defaults_creates_all_expected_files() {
     assert!(dark_wp.exists(), "Missing dark.png wallpaper");
     let light_wp = target_dir.join("configs").join("polish").join("wallpapers").join("light.png");
     assert!(light_wp.exists(), "Missing light.png wallpaper");
+
+    // Verify nested directories do not get duplicated prefixes (AUD-008)
+    assert!(
+        !tmp.path().join("configs/komorebi/komorebi").exists(),
+        "Nested config directory must not have duplicate prefix"
+    );
 }
 
 #[test]

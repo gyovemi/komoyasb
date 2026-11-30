@@ -185,7 +185,7 @@ fn sanitize_ledger_path(raw: String) -> Result<PathBuf, RunnerError> {
             std::path::Component::ParentDir | std::path::Component::Prefix(_)
         ) && raw.contains("..")
     }) {
-        return Err(RunnerError::PathTraversal(path));
+        return Err(RunnerError::PathTraversal(raw));
     }
     Ok(path)
 }

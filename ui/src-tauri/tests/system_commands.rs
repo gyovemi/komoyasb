@@ -144,8 +144,27 @@ async fn test_apply_sync_theme_dry_run() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let result = apply_sync_theme(state, true).await;
+    let result = apply_sync_theme(state, true, None).await;
     assert!(result.is_ok(), "apply_sync_theme failed: {:?}", result.err());
+
+    let res = result.unwrap();
+    assert_eq!(res.theme_name, "Tokyo Night Dark");
+    assert!(res.rendered_files.contains(&"configs/komorebi/komorebi.json".to_string()));
+    assert!(res.reloaded_services.contains(&"komorebi".to_string()));
+}
+
+#[tokio::test]
+async fn test_apply_sync_theme_dry_run_no_admin() {
+    let repo = setup_test_repo();
+    let app_state = create_test_app_state(repo.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let result = apply_sync_theme(state, true, Some(true)).await;
+    assert!(
+        result.is_ok(),
+        "apply_sync_theme with no_admin=Some(true) failed: {:?}",
+        result.err()
+    );
 
     let res = result.unwrap();
     assert_eq!(res.theme_name, "Tokyo Night Dark");

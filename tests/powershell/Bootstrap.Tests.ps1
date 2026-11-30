@@ -170,6 +170,62 @@ exit 0
         }
     }
 
+    Context "DryRun Isolation & Fail-Closed SHA-256 Verification" {
+        It "Never invokes git pull/clone or Remove-Item when -DryRun is set" {
+            $nonGitDir = Join-Path ([System.IO.Path]::GetTempPath()) ("komoyasb-nongit-" + [System.Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $nonGitDir -Force | Out-Null
+            $sentinel = Join-Path $nonGitDir "keep-me.txt"
+            Set-Content -Path $sentinel -Value "intact" -Encoding UTF8
+            Copy-Item -LiteralPath (Join-Path $script:tempTestDir "install.ps1") -Destination (Join-Path $nonGitDir "install.ps1")
+
+            try {
+                $sb = [scriptblock]::Create($script:bootstrapContent)
+                function git { throw "git must not be invoked during -DryRun" }
+                { & $sb -InstallDir $script:tempTestDir -DryRun -NoAdmin } | Should Not Throw
+                { & $sb -InstallDir $nonGitDir -DryRun -NoAdmin } | Should Not Throw
+                (Test-Path -LiteralPath $sentinel) | Should Be $true
+            } finally {
+                Remove-Item -LiteralPath $nonGitDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+
+        It "Exits cleanly in -DryRun when InstallDir does not exist yet" {
+            $missingDir = Join-Path ([System.IO.Path]::GetTempPath()) ("komoyasb-missing-" + [System.Guid]::NewGuid().ToString("N"))
+            $sb = [scriptblock]::Create($script:bootstrapContent)
+            { & $sb -InstallDir $missingDir -DryRun -NoAdmin } | Should Not Throw
+            (Test-Path -LiteralPath $missingDir) | Should Be $false
+        }
+
+        It "Rejects malformed -ExpectedSha256 values" {
+            $sb = [scriptblock]::Create($script:bootstrapContent)
+            { & $sb -InstallDir $script:tempTestDir -DryRun -ExpectedSha256 "not-a-valid-sha256" } | Should Throw
+        }
+
+        It "Fails closed on ZIP download without SHA-256 checksum when -AllowUnverifiedDownload is absent" {
+            $nonGitDir = Join-Path ([System.IO.Path]::GetTempPath()) ("komoyasb-zip-failclosed-" + [System.Guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Path $nonGitDir -Force | Out-Null
+            try {
+                $sb = [scriptblock]::Create($script:bootstrapContent)
+                function Get-Command {
+                    param([string]$Name)
+                    if ($Name -eq "git") { return $null }
+                    Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
+                }
+                function Invoke-WebRequest {
+                    param([string]$Uri, [string]$OutFile)
+                    if ($OutFile) {
+                        [System.IO.File]::WriteAllText($OutFile, "not-a-real-zip", [System.Text.Encoding]::UTF8)
+                        return
+                    }
+                    throw "404 Not Found"
+                }
+                { & $sb -InstallDir $nonGitDir -NoAdmin } | Should Throw
+            } finally {
+                Remove-Item -LiteralPath $nonGitDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     Context "Live DryRun Integration with Real Repository" {
         It "Executes bootstrap.ps1 against repository install.ps1 from System32 in DryRun" {
             $prevCwd = (Get-Location).Path

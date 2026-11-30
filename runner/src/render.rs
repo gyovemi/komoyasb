@@ -82,7 +82,7 @@ fn flatten_inner(value: &serde_json::Value, key: &str, map: &mut HashMap<String,
 /// Parse a `#RRGGBB` hex color string into `(r, g, b)`.
 fn parse_hex_color(hex: &str) -> Option<(u8, u8, u8)> {
     let hex = hex.trim_start_matches('#');
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
@@ -284,46 +284,29 @@ fn replace_tokens(
     is_json: bool,
 ) -> String {
     let mut out = String::with_capacity(template.len());
-    let bytes = template.as_bytes();
-    let len = bytes.len();
-    let mut i = 0;
+    let mut remaining = template;
 
-    while i < len {
-        // Look for '{{'
-        if i + 1 < len && bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            // Find matching '}}'
-            if let Some(end) = find_closing(bytes, i + 2) {
-                let token_name = &template[i + 2..end];
-                let value = tokens.get(token_name).map(|s| s.as_str()).unwrap_or("");
-                if is_json {
-                    out.push_str(&escape_json_value(value));
-                } else {
-                    out.push_str(value);
-                }
-                i = end + 2; // skip past '}}'
+    while let Some(open_idx) = remaining.find("{{") {
+        // Emit text before `{{` verbatim as a UTF-8 slice (preserves multi-byte chars)
+        out.push_str(&remaining[..open_idx]);
+        let after_open = &remaining[open_idx + 2..];
+        if let Some(close_idx) = after_open.find("}}") {
+            let token_name = &after_open[..close_idx];
+            let value = tokens.get(token_name).map(|s| s.as_str()).unwrap_or("");
+            if is_json {
+                out.push_str(&escape_json_value(value));
             } else {
-                // No closing found — emit literally
-                out.push(bytes[i] as char);
-                i += 1;
+                out.push_str(value);
             }
+            remaining = &after_open[close_idx + 2..];
         } else {
-            out.push(bytes[i] as char);
-            i += 1;
+            // No closing `}}` found — emit `{{` literally and continue
+            out.push_str("{{");
+            remaining = after_open;
         }
     }
+    out.push_str(remaining);
     out
-}
-
-/// Find the position of `}}` starting from `start`.
-fn find_closing(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut j = start;
-    while j + 1 < bytes.len() {
-        if bytes[j] == b'}' && bytes[j + 1] == b'}' {
-            return Some(j);
-        }
-        j += 1;
-    }
-    None
 }
 
 /// Escape a string for embedding inside a JSON string value.
@@ -337,8 +320,8 @@ fn escape_json_value(s: &str) -> String {
 pub fn validate_no_leftover_tokens(rendered: &str) -> Result<(), RunnerError> {
     if let Some(start) = rendered.find("{{") {
         if rendered[start..].find("}}").is_some() {
-            // Extract up to 64 chars of context
-            let snippet = &rendered[start..std::cmp::min(start + 64, rendered.len())];
+            // Extract up to 64 chars of context safely along UTF-8 char boundaries
+            let snippet: String = rendered[start..].chars().take(64).collect();
             return Err(RunnerError::RenderError(format!(
                 "Unrendered token found in output: {:?}",
                 snippet
@@ -403,7 +386,6 @@ fn move_file_atomic(src: &Path, dest: &Path) -> Result<(), RunnerError> {
 
     const MAX_ATTEMPTS: u32 = 7;
     const BASE_DELAY_MS: u64 = 10;
-    const ERROR_SHARING_VIOLATION: u32 = 32;
 
     for attempt in 0..MAX_ATTEMPTS {
         let res = unsafe {
@@ -414,17 +396,18 @@ fn move_file_atomic(src: &Path, dest: &Path) -> Result<(), RunnerError> {
             )
         };
 
-        if res.is_ok() {
-            return Ok(());
-        }
-
-        // Check if it is a sharing violation
-        let err = unsafe { windows::Win32::Foundation::GetLastError() };
-        if err.0 != ERROR_SHARING_VIOLATION || attempt == MAX_ATTEMPTS - 1 {
-            return Err(RunnerError::AtomicWrite {
-                path: dest.to_path_buf(),
-                message: format!("MoveFileExW failed: {:?}", err),
-            });
+        match res {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                let is_sharing_violation =
+                    err.code() == windows::Win32::Foundation::ERROR_SHARING_VIOLATION.to_hresult();
+                if !is_sharing_violation || attempt == MAX_ATTEMPTS - 1 {
+                    return Err(RunnerError::AtomicWrite {
+                        path: dest.to_path_buf(),
+                        message: format!("MoveFileExW failed: {:?}", err),
+                    });
+                }
+            }
         }
 
         // Exponential backoff
@@ -850,6 +833,33 @@ mod tests {
         // This test verifies the validator itself with a manually crafted string
         let with_leftover = "text {{leftover}} end";
         assert!(validate_no_leftover_tokens(with_leftover).is_err());
+    }
+
+    #[test]
+    fn test_render_preserves_unicode_and_nerd_fonts() {
+        let mut tokens = HashMap::new();
+        tokens.insert("colors.accent".to_string(), "#7aa2f7".to_string());
+        tokens.insert("icon.glyph".to_string(), "󰖳".to_string());
+        let template = "icon: 󰖳 {{icon.glyph}} {{colors.accent}} café {{unclosed";
+        let result = render_template(template, &tokens, false);
+        assert_eq!(result, "icon: 󰖳 󰖳 #7aa2f7 café {{unclosed");
+    }
+
+    #[test]
+    fn test_parse_hex_color_rejects_non_ascii_6_bytes() {
+        // Two '€' chars = 6 UTF-8 bytes; must return None instead of panicking on byte slice
+        assert_eq!(parse_hex_color("#€€"), None);
+        assert_eq!(parse_hex_color("€€"), None);
+        assert_eq!(parse_hex_color("#7aa2f7"), Some((122, 162, 247)));
+    }
+
+    #[test]
+    fn test_validate_leftover_tokens_multibyte_snippet() {
+        // Construct a leftover token followed by multi-byte UTF-8 glyphs spanning byte offset 64
+        let multi = "󰖳".repeat(30);
+        let with_leftover = format!("prefix {{{{leftover}}}} {}", multi);
+        let err = validate_no_leftover_tokens(&with_leftover).unwrap_err();
+        assert!(err.to_string().contains("Unrendered token found"));
     }
 
     // ---- SHA-256 ----

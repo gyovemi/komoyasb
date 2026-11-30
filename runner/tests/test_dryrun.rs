@@ -53,8 +53,8 @@ fn test_dryrun_sandbox_isolation_zero_host_mutations() {
         .expect("ledger.json must parse as valid JSON");
 
     assert!(
-        ledger_val.get("generated_at").is_some(),
-        "ledger.json missing generated_at"
+        ledger_val.get("timestamp").is_some(),
+        "ledger.json missing timestamp"
     );
     assert!(
         ledger_val.get("entries").is_some() || ledger_val.get("actions").is_some(),

@@ -376,8 +376,28 @@ All shortcuts use ergonomic, conflict-free vim motions:
 
 ---
 
+## Repository Layout & Local Development
+
+| Path | Role |
+| :--- | :--- |
+| `runner/` | Standalone native Rust CLI orchestrator (`komoyasb-run`) |
+| `ui/` | Tauri v2 Control Center (`ui/src/` React 19 + TS/Vite/pnpm, `ui/src-tauri/` Rust backend) |
+| `scripts/` | PowerShell automation, theme/profile sync, sandbox harness, and unified test runner |
+| `tests/` | Pester v5 test suites and AST host-safety verification (`verify-host-safety.ps1`) |
+| `configs/` & `themes/` | Configuration templates, wallpapers, color themes, and JSON schemas |
+| `AGENTS.md` & `.agents/agents/` | Multi-agent orchestration rules and role definitions (`orchestrator`, `explorer`, `coder`, `verifier`) |
+
+### Local Verification Commands
+- **Rust Runner:** `cargo test --manifest-path runner/Cargo.toml --all-features`
+- **Rust Tauri Backend:** `cargo test --manifest-path ui/src-tauri/Cargo.toml --all-features`
+- **Frontend UI:** `pnpm --dir ui run lint && pnpm --dir ui run build && pnpm --dir ui run test`
+- **PowerShell Host-Safety:** `powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\verify-host-safety.ps1`
+
+---
+
 ## Documentation & Governance
 
+- [Multi-Agent Orchestration Guide](AGENTS.md)
 - [Architecture Blueprint](docs/ARCHITECTURE.md)
 - [Two-Tier Sandbox Testing Guide](docs/SANDBOX_GUIDE.md)
 - [Sandbox Architecture Specification](docs/SANDBOX_ARCHITECTURE.md)

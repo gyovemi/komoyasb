@@ -188,3 +188,14 @@ fn test_flatten_tokens_preserves_nested_structure() {
     assert_eq!(tokens.get("border.width"), Some(&"2".to_string()));
     assert_eq!(tokens.get("name"), Some(&"Tokyo Night".to_string()));
 }
+
+#[test]
+fn test_render_template_preserves_unicode_and_nerd_fonts() {
+    let mut tokens = HashMap::new();
+    tokens.insert("colors.accent".to_string(), "#7aa2f7".to_string());
+    tokens.insert("icon.sep".to_string(), "❯".to_string());
+
+    let template = "label: \"\u{f05b3} {{icon.sep}} {{colors.accent}} — Café\"";
+    let rendered = render_template(template, &tokens, false);
+    assert_eq!(rendered, "label: \"\u{f05b3} ❯ #7aa2f7 — Café\"");
+}

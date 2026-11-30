@@ -13,7 +13,9 @@ use colored::Colorize;
 
 use komoyasb_run::assets;
 use komoyasb_run::cli::{self, Action, CliOptions};
-use komoyasb_run::config::{resolve_runtime_paths, RunnerError, RuntimeConfig};
+use komoyasb_run::config::{
+    effective_state_root, resolve_runtime_paths, RunnerError, RuntimeConfig,
+};
 use komoyasb_run::privilege::{is_rootless, register_hkcu_startup, unregister_hkcu_startup};
 use komoyasb_run::render;
 use komoyasb_run::services::{
@@ -74,6 +76,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
     let dry_run = opts.dry_run || sandbox.is_some();
 
     let paths = resolve_runtime_paths(sandbox.as_deref())?;
+    let state_root = effective_state_root(sandbox.as_deref())?;
 
     match opts.action {
         // ------------------------------------------------------------------
@@ -96,13 +99,13 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
                 // Full stack start: sync templates then launch all services.
                 if !dry_run {
                     // Bootstrap embedded assets if first run
-                    let _ = assets::extract_embedded_defaults(&paths.state_root, false);
+                    let _ = assets::extract_embedded_defaults(&state_root, false);
 
                     // Build a RuntimeConfig for the current theme/profile.
                     let cfg = RuntimeConfig::load(
-                        &paths,
                         opts.theme.as_deref(),
                         opts.profile.as_deref(),
+                        sandbox.as_deref(),
                     )?;
                     render::sync_all_templates(&cfg, dry_run, sandbox.as_deref())?;
                 }
@@ -184,23 +187,23 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
         // ------------------------------------------------------------------
         Action::Sync => {
             if !dry_run {
-                let _ = assets::extract_embedded_defaults(&paths.state_root, false);
+                let _ = assets::extract_embedded_defaults(&state_root, false);
             }
             let cfg = RuntimeConfig::load(
-                &paths,
                 opts.theme.as_deref(),
                 opts.profile.as_deref(),
+                sandbox.as_deref(),
             )?;
             let report = render::sync_all_templates(&cfg, dry_run, sandbox.as_deref())?;
             let written = report
                 .files
                 .iter()
-                .filter(|r| matches!(r.status, render::SyncStatus::Written | render::SyncStatus::DryRunWouldWrite))
+                .filter(|r| matches!(r.status, render::SyncStatus::Written | render::SyncStatus::DryRunWrite))
                 .count();
             let unchanged = report
                 .files
                 .iter()
-                .filter(|r| matches!(r.status, render::SyncStatus::Unchanged | render::SyncStatus::DryRunWouldSkip))
+                .filter(|r| matches!(r.status, render::SyncStatus::Unchanged))
                 .count();
             let errors = report
                 .files

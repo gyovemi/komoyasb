@@ -228,7 +228,7 @@ pub fn load_performance_config(state_root: &Path) -> Result<PerformanceConfig, R
 /// Retrieve the active (or named) performance profile from the config.
 pub fn get_active_profile<'a>(
     cfg: &'a PerformanceConfig,
-    profile_override: Option<&str>,
+    profile_override: Option<&'a str>,
 ) -> Result<(&'a str, &'a PerformanceProfile), RunnerError> {
     let name = profile_override.unwrap_or(&cfg.active_profile);
     let profile = cfg
@@ -317,7 +317,7 @@ mod tests {
 
     fn write_perf_json(dir: &Path) {
         // Write the real embedded performance.json
-        let perf = include_str!("../performance.json");
+        let perf = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../performance.json"));
         std::fs::write(dir.join("performance.json"), perf).unwrap();
     }
 

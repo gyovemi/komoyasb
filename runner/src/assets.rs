@@ -14,7 +14,8 @@ pub static EMBEDDED_CONFIGS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../conf
 pub static EMBEDDED_THEMES: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../themes");
 
 /// Embedded performance.json root file.
-pub static EMBEDDED_PERF: &str = include_str!("$CARGO_MANIFEST_DIR/../performance.json");
+pub static EMBEDDED_PERF: &str =
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../performance.json"));
 
 /// Report produced by `extract_embedded_defaults`.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -57,27 +58,24 @@ pub fn extract_embedded_defaults(
     Ok(report)
 }
 
-/// Recursively walk a `Dir` and materialise its files under `base/subpath`.
+/// Recursively walk a `Dir` and materialise its files under `base/root_prefix`.
+///
+/// In `include_dir` 0.7, `file.path()` is already relative to the root `Dir`
+/// embedded by `include_dir!`, so it is joined directly to `base/root_prefix`.
 fn extract_dir(
     dir: &Dir<'_>,
     base: &Path,
-    subpath: &str,
+    root_prefix: &str,
     force: bool,
     report: &mut BootstrapReport,
 ) {
+    let root_dest = base.join(root_prefix);
     for file in dir.files() {
-        let rel = file.path();
-        let dest = base.join(subpath).join(rel);
+        let dest = root_dest.join(file.path());
         write_bytes(&dest, file.contents(), force, report);
     }
     for sub in dir.dirs() {
-        let sub_name = sub
-            .path()
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        let next_subpath = format!("{}/{}", subpath, sub_name);
-        extract_dir(sub, base, &next_subpath, force, report);
+        extract_dir(sub, base, root_prefix, force, report);
     }
 }
 
