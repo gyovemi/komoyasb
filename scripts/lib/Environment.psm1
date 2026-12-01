@@ -345,12 +345,19 @@ function Install-WingetPackage {
         return $false
     }
 
+    $baseArguments = @("install", "--exact", "--silent", "--disable-interactivity", "--no-upgrade", "--id", $PackageId, "--accept-package-agreements", "--accept-source-agreements")
+    if ($CustomSource) { $baseArguments += @("--source", $CustomSource) }
     $wingetArguments = @("install", "--exact", "--silent", "--disable-interactivity", "--no-upgrade", "--scope", "user", "--id", $PackageId, "--accept-package-agreements", "--accept-source-agreements")
     if ($CustomSource) { $wingetArguments += @("--source", $CustomSource) }
 
     Write-Host "Installing $PackageId via winget..."
     try {
         $proc = Start-Process -FilePath "winget" -ArgumentList $wingetArguments -NoNewWindow -Wait -PassThru
+        $noApplicableInstallerCode = -1978335216 # 0x8A150010 (APPINSTALLER_CLI_ERROR_NO_APPLICABLE_INSTALLER)
+        if ($proc.ExitCode -eq $noApplicableInstallerCode) {
+            Write-Host "No user-scoped installer for $PackageId; retrying with default scope..."
+            $proc = Start-Process -FilePath "winget" -ArgumentList $baseArguments -NoNewWindow -Wait -PassThru
+        }
         $alreadyInstalledCodes = @(0, -1978335189, [int]0x8A15002B, -1978335212, [int]0x8A150014)
         if ($alreadyInstalledCodes -contains $proc.ExitCode) {
             Write-Host "Winget package $PackageId installed successfully or already present."
