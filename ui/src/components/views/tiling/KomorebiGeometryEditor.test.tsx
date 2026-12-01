@@ -10,7 +10,7 @@ const mockConfig: KomorebiConfig = {
   border: true,
   border_width: 2,
   border_offset: -1,
-  border_style: 'Rounded',
+  border_style: 'rounded',
   border_colours: {
     single: '#7aa2f7',
     stack: '#bb9af7',
@@ -89,9 +89,9 @@ describe('KomorebiGeometryEditor', () => {
 
     // Border style combobox
     const selects = screen.getAllByRole('combobox');
-    fireEvent.change(selects[0], { target: { value: 'Square' } });
+    fireEvent.change(selects[0], { target: { value: 'square' } });
     expect(handleChange).toHaveBeenCalledWith(
-      expect.objectContaining({ border_style: 'Square' })
+      expect.objectContaining({ border_style: 'square' })
     );
 
     // Color picker hex input

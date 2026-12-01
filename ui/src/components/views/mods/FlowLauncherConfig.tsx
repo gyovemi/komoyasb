@@ -30,6 +30,7 @@ const THEME_OPTIONS = [
 const EFFECT_OPTIONS = [
   { value: 'Mica', label: 'Mica (Windows 11)' },
   { value: 'Acrylic', label: 'Acrylic (Blurred)' },
+  { value: 'Blur', label: 'Blur (Translucent)' },
   { value: 'None', label: 'None (Opaque)' },
 ];
 

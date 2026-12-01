@@ -81,6 +81,9 @@ describe('FlowLauncherConfig', () => {
     fireEvent.change(comboboxes[0], { target: { value: 'Dracula' } });
 
     // Second combobox is SearchWindowEffect
+    fireEvent.change(comboboxes[1], { target: { value: 'Blur' } });
+    expect(comboboxes[1]).toHaveValue('Blur');
+
     fireEvent.change(comboboxes[1], { target: { value: 'Acrylic' } });
 
     expect(comboboxes[0]).toHaveValue('Dracula');

@@ -11,8 +11,8 @@ export interface KomorebiGeometryEditorProps {
 }
 
 const BORDER_STYLE_OPTIONS = [
-  { value: 'Rounded', label: 'Rounded' },
-  { value: 'Square', label: 'Square' },
+  { value: 'rounded', label: 'Rounded' },
+  { value: 'square', label: 'Square' },
 ];
 
 const CROSS_MONITOR_OPTIONS = [
@@ -164,9 +164,9 @@ export const KomorebiGeometryEditor: React.FC<KomorebiGeometryEditorProps> = ({
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-foreground-secondary">Corner Style</label>
                 <Select
-                  value={config.border_style || 'Rounded'}
+                  value={(config.border_style || 'rounded').toLowerCase()}
                   options={BORDER_STYLE_OPTIONS}
-                  onChange={(v) => updateField('border_style', v as 'Rounded' | 'Square')}
+                  onChange={(v) => updateField('border_style', v as 'rounded' | 'square')}
                 />
               </div>
             </div>

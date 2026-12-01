@@ -27,6 +27,11 @@ import {
   assertValidThemeName,
   assertValidPath,
   assertValidSnapshotTimestamp,
+  assertValidHotkeyBindings,
+  assertValidServiceName,
+  assertValidWindhawkModId,
+  assertValidProfileTier,
+  assertValidEarTrumpetTheme,
 } from './validation';
 
 /**
@@ -108,11 +113,15 @@ export const tilingApi = {
   /** Loads parsed WHKD keyboard shortcut bindings. */
   loadHotkeys: (): Promise<HotkeyBinding[]> => invokeCommand<HotkeyBinding[]>('load_hotkeys'),
   /** Serializes and saves WHKD keyboard bindings to .whkdrc. */
-  saveHotkeys: (hotkeyBindings: HotkeyBinding[]): Promise<void> =>
-    invokeCommand<void>('save_hotkeys', { hotkeys: hotkeyBindings }),
+  saveHotkeys: (hotkeyBindings: HotkeyBinding[]): Promise<void> => {
+    assertValidHotkeyBindings(hotkeyBindings);
+    return invokeCommand<void>('save_hotkeys', { hotkeys: hotkeyBindings });
+  },
   /** Validates proposed hotkeys against duplicate key combinations and system reserved bindings. */
-  validateHotkeys: (candidateBindings: HotkeyBinding[]): Promise<HotkeyConflict[]> =>
-    invokeCommand<HotkeyConflict[]>('validate_hotkeys', { hotkeys: candidateBindings }),
+  validateHotkeys: (candidateBindings: HotkeyBinding[]): Promise<HotkeyConflict[]> => {
+    assertValidHotkeyBindings(candidateBindings);
+    return invokeCommand<HotkeyConflict[]>('validate_hotkeys', { hotkeys: candidateBindings });
+  },
 };
 
 // ------------------------------------------
@@ -141,8 +150,10 @@ export const statusBarApi = {
   /** Reads EarTrumpet audio flyout registry settings. */
   getEarTrumpetConfig: (): Promise<EarTrumpetConfig> => invokeCommand<EarTrumpetConfig>('get_eartrumpet_config'),
   /** Updates EarTrumpet audio flyout registry settings. */
-  setEarTrumpetConfig: (earTrumpetConfig: EarTrumpetConfig): Promise<void> =>
-    invokeCommand<void>('set_eartrumpet_config', { config: earTrumpetConfig }),
+  setEarTrumpetConfig: (earTrumpetConfig: EarTrumpetConfig): Promise<void> => {
+    assertValidEarTrumpetTheme(earTrumpetConfig.theme);
+    return invokeCommand<void>('set_eartrumpet_config', { config: earTrumpetConfig });
+  },
 };
 
 // ------------------------------------------
@@ -161,8 +172,10 @@ export const modsApi = {
   /** Queries loaded status for all configured Windhawk modification modules. */
   getWindhawkMods: (): Promise<WindhawkModStatus[]> => invokeCommand<WindhawkModStatus[]>('get_windhawk_mods'),
   /** Toggles loaded or disabled state for a specific Windhawk mod. */
-  setWindhawkModState: (modIdentifier: string, isEnabled: boolean): Promise<void> =>
-    invokeCommand<void>('set_windhawk_mod_state', { modId: modIdentifier, enabled: isEnabled }),
+  setWindhawkModState: (modIdentifier: string, isEnabled: boolean): Promise<void> => {
+    assertValidWindhawkModId(modIdentifier);
+    return invokeCommand<void>('set_windhawk_mod_state', { modId: modIdentifier, enabled: isEnabled });
+  },
 };
 
 // ------------------------------------------
@@ -197,8 +210,10 @@ export const systemApi = {
   /** Queries status and process performance metrics for all managed desktop services. */
   getServicesStatus: (): Promise<ServiceInfo[]> => invokeCommand<ServiceInfo[]>('get_services_status'),
   /** Sends start, stop, or restart command to a specific managed desktop service. */
-  serviceAction: (serviceName: string, serviceAction: ServiceControlAction): Promise<void> =>
-    invokeCommand<void>('service_action', { name: serviceName, action: serviceAction }),
+  serviceAction: (serviceName: string, serviceAction: ServiceControlAction): Promise<void> => {
+    assertValidServiceName(serviceName);
+    return invokeCommand<void>('service_action', { name: serviceName, action: serviceAction });
+  },
   /** Renders templates and synchronizes active theme across desktop components. */
   applySyncTheme: (isDryRun: boolean): Promise<ApplyResult> =>
     invokeCommand<ApplyResult>('apply_sync_theme', { dryRun: isDryRun }),
@@ -231,8 +246,10 @@ export const performanceApi = {
   /** Loads current performance configuration profiles from performance.json. */
   getPerformanceConfig: (): Promise<PerformanceConfig> => invokeCommand<PerformanceConfig>('get_performance_config'),
   /** Activates and applies a performance profile tier across Komorebi, YASB, and DWM. */
-  setPerformanceProfile: (profileTier: string, isDryRun: boolean): Promise<ApplyResult> =>
-    invokeCommand<ApplyResult>('set_performance_profile', { profile: profileTier, dryRun: isDryRun }),
+  setPerformanceProfile: (profileTier: string, isDryRun: boolean): Promise<ApplyResult> => {
+    assertValidProfileTier(profileTier);
+    return invokeCommand<ApplyResult>('set_performance_profile', { profile: profileTier, dryRun: isDryRun });
+  },
   /** Persists updated performance profile configuration to performance.json. */
   savePerformanceConfig: (performanceConfig: PerformanceConfig): Promise<void> =>
     invokeCommand<void>('save_performance_config', { config: performanceConfig }),

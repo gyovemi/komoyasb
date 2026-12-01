@@ -3,9 +3,15 @@ import {
   validateThemeName,
   validatePath,
   validateSnapshotTimestamp,
+  validateHotkeyBinding,
   assertValidThemeName,
   assertValidPath,
   assertValidSnapshotTimestamp,
+  assertValidHotkeyBindings,
+  assertValidServiceName,
+  assertValidWindhawkModId,
+  assertValidProfileTier,
+  assertValidEarTrumpetTheme,
 } from './validation';
 
 describe('Client-Side Validation Utilities', () => {
@@ -41,6 +47,19 @@ describe('Client-Side Validation Utilities', () => {
       expect(validateThemeName('theme|pipe').valid).toBe(false);
     });
 
+    it('accepts names with internal dots (e.g. dark_theme.v1)', () => {
+      expect(validateThemeName('dark_theme.v1').valid).toBe(true);
+      expect(validateThemeName('nord.2026').valid).toBe(true);
+    });
+
+    it('rejects names starting with - or ., ending with ., or exceeding 64 chars', () => {
+      expect(validateThemeName('-leading-dash').valid).toBe(false);
+      expect(validateThemeName('.leading-dot').valid).toBe(false);
+      expect(validateThemeName('trailing-dot.').valid).toBe(false);
+      expect(validateThemeName('a'.repeat(64)).valid).toBe(true);
+      expect(validateThemeName('a'.repeat(65)).valid).toBe(false);
+    });
+
     it('assertValidThemeName accepts valid theme names with spaces', () => {
       expect(() => assertValidThemeName('Tokyo Night Dark')).not.toThrow();
     });
@@ -72,6 +91,11 @@ describe('Client-Side Validation Utilities', () => {
       expect(validatePath('C:\\test|bad.png').valid).toBe(false);
       expect(validatePath('C:\\test?bad.png').valid).toBe(false);
       expect(validatePath('C:\\test*bad.png').valid).toBe(false);
+    });
+
+    it('rejects control characters including DEL (\\x7f) and null bytes', () => {
+      expect(validatePath('C:\\wall\x7f.png').valid).toBe(false);
+      expect(validatePath('C:\\wall\0.png').valid).toBe(false);
     });
 
     it('assertValidPath throws AppError on failure', () => {
@@ -111,6 +135,51 @@ describe('Client-Side Validation Utilities', () => {
     it('assertValidSnapshotTimestamp throws AppError on invalid timestamps', () => {
       expect(() => assertValidSnapshotTimestamp('../../bad')).toThrowError();
       expect(() => assertValidSnapshotTimestamp('invalid spaces')).toThrowError();
+    });
+  });
+
+  describe('validateHotkeyBinding & assertValidHotkeyBindings', () => {
+    it('accepts clean hotkey bindings', () => {
+      expect(
+        validateHotkeyBinding({ key: 'q', command: 'komorebic close', rawComment: 'Close window', modifiers: ['alt'] })
+          .valid
+      ).toBe(true);
+      expect(() =>
+        assertValidHotkeyBindings([{ key: 'q', command: 'komorebic close', rawComment: 'Close', modifiers: ['alt'] }])
+      ).not.toThrow();
+    });
+
+    it('rejects line-breaks and null bytes in key, command, rawComment, or modifiers', () => {
+      expect(validateHotkeyBinding({ key: 'q\nalt+x', command: 'close' }).valid).toBe(false);
+      expect(validateHotkeyBinding({ key: 'q', command: 'close\r\nwin+r : calc' }).valid).toBe(false);
+      expect(validateHotkeyBinding({ key: 'q', command: 'close', rawComment: 'bad\ncomment' }).valid).toBe(false);
+      expect(validateHotkeyBinding({ key: 'q', command: 'close', modifiers: ['alt\0'] }).valid).toBe(false);
+      expect(() => assertValidHotkeyBindings([{ key: 'q', command: 'close\ninject' }])).toThrowError();
+    });
+  });
+
+  describe('Allowlist assertions', () => {
+    it('validates service names', () => {
+      expect(() => assertValidServiceName('komorebi')).not.toThrow();
+      expect(() => assertValidServiceName('all')).not.toThrow();
+      expect(() => assertValidServiceName('evil-svc')).toThrowError();
+    });
+
+    it('validates Windhawk mod IDs', () => {
+      expect(() => assertValidWindhawkModId('taskbar-autohide')).not.toThrow();
+      expect(() => assertValidWindhawkModId('unknown-mod')).toThrowError();
+    });
+
+    it('validates performance profile tiers', () => {
+      expect(() => assertValidProfileTier('balanced')).not.toThrow();
+      expect(() => assertValidProfileTier('visual-rich')).not.toThrow();
+      expect(() => assertValidProfileTier('gaming')).not.toThrow();
+      expect(() => assertValidProfileTier('../evil')).toThrowError();
+    });
+
+    it('validates EarTrumpet themes', () => {
+      expect(() => assertValidEarTrumpetTheme('Dark')).not.toThrow();
+      expect(() => assertValidEarTrumpetTheme('Neon')).toThrowError();
     });
   });
 });
