@@ -364,7 +364,10 @@ pub async fn save_theme(state: State<'_, AppState>, theme: UnifiedTheme) -> Resu
     };
 
     let destination_path = get_themes_dir(&state).join(filename);
-    let allowed = get_default_allowed_roots(&state.repo_root);
+    let mut allowed = get_default_allowed_roots(&state.repo_root);
+    if let Some(ref sb) = state.sandbox.sandbox_path {
+        allowed.push(sb.clone());
+    }
     validate_safe_path(&destination_path, &allowed)?;
     let serialized_content = serde_json::to_string_pretty(&theme)?;
     atomic_write_file(
@@ -424,7 +427,10 @@ pub async fn get_active_theme_name(state: State<'_, AppState>) -> Result<String,
 pub async fn set_active_theme(state: State<'_, AppState>, name: String) -> Result<(), AppError> {
     validate_safe_name(&name)?;
     let marker_path = get_themes_dir(&state).join(".current_theme");
-    let allowed = get_default_allowed_roots(&state.repo_root);
+    let mut allowed = get_default_allowed_roots(&state.repo_root);
+    if let Some(ref sb) = state.sandbox.sandbox_path {
+        allowed.push(sb.clone());
+    }
     validate_safe_path(&marker_path, &allowed)?;
     atomic_write_file(&marker_path, &name, None)
 }

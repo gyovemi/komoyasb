@@ -24,6 +24,47 @@ pub struct ProcessOutput {
     pub exit_code: Option<i32>,
 }
 
+/// Applies `CREATE_NO_WINDOW` on Windows so spawned subprocesses never flash a console window.
+fn configure_no_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
+}
+
+/// Executes a PowerShell script asynchronously on Tokio's blocking thread pool
+/// with the default 30-second timeout.
+pub async fn run_powershell_script_async(
+    script_path: String,
+    args: Vec<String>,
+    is_sandboxed: bool,
+) -> Result<ProcessOutput, AppError> {
+    run_powershell_script_timeout_async(script_path, args, is_sandboxed, DEFAULT_SCRIPT_TIMEOUT)
+        .await
+}
+
+/// Executes a PowerShell script asynchronously on Tokio's blocking thread pool
+/// with an explicit timeout.
+pub async fn run_powershell_script_timeout_async(
+    script_path: String,
+    args: Vec<String>,
+    is_sandboxed: bool,
+    timeout: Duration,
+) -> Result<ProcessOutput, AppError> {
+    tokio::task::spawn_blocking(move || {
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_powershell_script_timeout(&script_path, &arg_refs, is_sandboxed, timeout)
+    })
+    .await
+    .map_err(|e| AppError::process(format!("PowerShell task join error: {}", e)))?
+}
+
 /// Executes a PowerShell script file using `powershell.exe` with default 30-second timeout.
 ///
 /// Under sandbox simulation mode (`is_sandboxed == true`), skips actual process invocation
@@ -86,6 +127,7 @@ pub fn run_powershell_script_timeout(
     }
 
     let mut command_runner = Command::new("powershell.exe");
+    configure_no_window(&mut command_runner);
     command_runner.args([
         "-NoProfile",
         "-NonInteractive",
@@ -132,6 +174,8 @@ pub fn run_powershell_script_timeout(
                 if start_time.elapsed() >= timeout {
                     let _ = child_process.kill();
                     let _ = child_process.wait();
+                    let _ = stdout_reader_thread.join();
+                    let _ = stderr_reader_thread.join();
                     return Err(AppError::process(format!(
                         "PowerShell script execution timed out after {:.1}s: {}",
                         timeout.as_secs_f32(),
@@ -143,6 +187,8 @@ pub fn run_powershell_script_timeout(
             Err(poll_err) => {
                 let _ = child_process.kill();
                 let _ = child_process.wait();
+                let _ = stdout_reader_thread.join();
+                let _ = stderr_reader_thread.join();
                 return Err(AppError::process(format!(
                     "Error monitoring powershell process: {}",
                     poll_err
@@ -195,6 +241,7 @@ pub fn run_command_binary(
     }
 
     let mut command_runner = Command::new(program);
+    configure_no_window(&mut command_runner);
     command_runner.args(args);
 
     let output_result = command_runner.output().map_err(|exec_err| {
@@ -298,5 +345,19 @@ mod tests {
             }
             other => panic!("Expected ProcessError with timeout, got {:?}", other),
         }
+    }
+
+    #[tokio::test]
+    async fn test_run_powershell_script_async_sandbox_mode() {
+        let result = run_powershell_script_async(
+            "C:\\path\\to\\script.ps1".to_string(),
+            vec!["-Action".to_string(), "Status".to_string()],
+            true,
+        )
+        .await;
+        assert!(result.is_ok());
+        let output = result.unwrap();
+        assert!(output.success);
+        assert!(output.stdout.contains("[SANDBOX SIMULATION]"));
     }
 }

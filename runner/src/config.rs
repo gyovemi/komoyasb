@@ -130,7 +130,9 @@ pub fn effective_state_root(sandbox_root: Option<&Path>) -> Result<PathBuf, Runn
         return Ok(sb.to_path_buf());
     }
     if let Ok(sb_env) = std::env::var("UI_SANDBOX_DIR") {
-        return Ok(PathBuf::from(sb_env));
+        if !sb_env.trim().is_empty() {
+            return Ok(PathBuf::from(sb_env));
+        }
     }
     let appdata = std::env::var("APPDATA")
         .map_err(|e| RunnerError::Io(format!("APPDATA env var missing: {}", e)))?;

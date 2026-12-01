@@ -323,13 +323,16 @@ fn replace_tokens(template: &str, tokens: &HashMap<String, String>, is_json: boo
 }
 
 /// Escape a string for embedding inside a JSON string value.
-/// Only `\` → `\\` and `"` → `\"` are needed; the template engine does not
-/// produce other control characters.
+/// Delegates to `serde_json::to_string` so `\`, `"`, `\n`, `\r`, `\t`,
+/// and all control characters (< 0x20) are escaped per RFC 8259.
 fn escape_json_value(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    match serde_json::to_string(s) {
+        Ok(quoted) if quoted.len() >= 2 => quoted[1..quoted.len() - 1].to_string(),
+        _ => s.replace('\\', "\\\\").replace('"', "\\\""),
+    }
 }
 
-/// Validate that no `{{...}}` tokens remain in the rendered output.
+/// Validate that no `{{...}}` tokens or orphan `}}` tags remain in the rendered output.
 pub fn validate_no_leftover_tokens(rendered: &str) -> Result<(), RunnerError> {
     if let Some(start) = rendered.find("{{") {
         if rendered[start..].find("}}").is_some() {
@@ -340,6 +343,13 @@ pub fn validate_no_leftover_tokens(rendered: &str) -> Result<(), RunnerError> {
                 snippet
             )));
         }
+    }
+    if let Some(end) = rendered.find("}}") {
+        let snippet: String = rendered[end..].chars().take(64).collect();
+        return Err(RunnerError::RenderError(format!(
+            "Orphan closing token '}}' found in output: {:?}",
+            snippet
+        )));
     }
     Ok(())
 }
@@ -407,9 +417,10 @@ fn move_file_atomic(src: &Path, dest: &Path) -> Result<(), RunnerError> {
         match res {
             Ok(()) => return Ok(()),
             Err(err) => {
-                let is_sharing_violation =
-                    err.code() == windows::Win32::Foundation::ERROR_SHARING_VIOLATION.to_hresult();
-                if !is_sharing_violation || attempt == MAX_ATTEMPTS - 1 {
+                let is_retryable = err.code()
+                    == windows::Win32::Foundation::ERROR_SHARING_VIOLATION.to_hresult()
+                    || err.code() == windows::Win32::Foundation::ERROR_LOCK_VIOLATION.to_hresult();
+                if !is_retryable || attempt == MAX_ATTEMPTS - 1 {
                     return Err(RunnerError::AtomicWrite {
                         path: dest.to_path_buf(),
                         message: format!("MoveFileExW failed: {:?}", err),
@@ -846,6 +857,15 @@ mod tests {
         // This test verifies the validator itself with a manually crafted string
         let with_leftover = "text {{leftover}} end";
         assert!(validate_no_leftover_tokens(with_leftover).is_err());
+
+        let with_orphan_close = "text leftover}} end";
+        assert!(validate_no_leftover_tokens(with_orphan_close).is_err());
+    }
+
+    #[test]
+    fn test_escape_json_value_control_chars() {
+        let escaped = escape_json_value("line1\nline2\r\t\"\\");
+        assert_eq!(escaped, r#"line1\nline2\r\t\"\\"#);
     }
 
     #[test]

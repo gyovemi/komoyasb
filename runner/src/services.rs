@@ -121,14 +121,35 @@ pub fn wait_for_komorebi_pipe(timeout: Duration) -> bool {
 // Low-level spawn helper
 // ---------------------------------------------------------------------------
 
+/// Create a `Command` configured with `CREATE_NO_WINDOW` on Windows so no
+/// console window flashes when running CLI helpers (`tasklist`, `taskkill`, etc.).
+fn hidden_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Map a user-facing service alias to its canonical Windows image name (without `.exe`).
+fn canonical_service_image_name(name: &str) -> Option<&'static str> {
+    match name.to_lowercase().as_str() {
+        "komorebi" => Some("komorebi"),
+        "yasb" => Some("yasb"),
+        "whkd" => Some("whkd"),
+        "flow" | "flow-launcher" | "flow.launcher" => Some("Flow.Launcher"),
+        "eartrumpet" => Some("EarTrumpet"),
+        _ => None,
+    }
+}
+
 /// Spawn a background process without a console window.
 fn spawn_hidden(program: &str, args: &[&str]) -> Result<Child, RunnerError> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    Command::new(program)
+    hidden_command(program)
         .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(|e| RunnerError::Other(format!("failed to spawn '{program}': {e}")))
 }
@@ -136,22 +157,33 @@ fn spawn_hidden(program: &str, args: &[&str]) -> Result<Child, RunnerError> {
 /// Terminate all processes whose names match `program` using `taskkill`.
 /// Falls back to killing by stored [`Child`] handle if present.
 fn kill_by_name(name: &str, dry_run: bool, ledger: &mut DryRunLedger) -> Result<(), RunnerError> {
+    let image_name = canonical_service_image_name(name).unwrap_or(name);
     if dry_run {
-        ledger.record("kill", name, &format!("taskkill /F /IM {name}.exe"), None);
+        ledger.record(
+            "kill",
+            image_name,
+            &format!("taskkill /F /IM {image_name}.exe"),
+            None,
+        );
         return Ok(());
     }
 
     // Try to terminate via stored child handle first.
     if let Ok(mut table) = process_table().lock() {
-        if let Some(mut child) = table.remove(name) {
+        if let Some(mut child) = table
+            .remove(&image_name.to_lowercase())
+            .or_else(|| table.remove(name))
+        {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 
     // Also kill any stray instances by image name.
-    let exe = format!("{name}.exe");
-    let _ = Command::new("taskkill").args(["/F", "/IM", &exe]).output();
+    let exe = format!("{image_name}.exe");
+    let _ = hidden_command("taskkill")
+        .args(["/F", "/IM", &exe])
+        .output();
 
     Ok(())
 }
@@ -178,13 +210,12 @@ fn start_service_inner(
 ) -> Result<ServiceStatus, RunnerError> {
     let t0 = Instant::now();
 
-    match name {
-        "komorebi" => start_komorebi(paths, dry_run, ledger, t0),
-        "yasb" => start_yasb(dry_run, ledger, t0),
-        "whkd" => start_whkd(paths, dry_run, ledger, t0),
-        "flow" | "flow-launcher" => start_auxiliary("Flow.Launcher", dry_run, ledger, t0),
-        "eartrumpet" => start_auxiliary("EarTrumpet", dry_run, ledger, t0),
-        other => Err(RunnerError::Other(format!("unknown service: {other}"))),
+    match canonical_service_image_name(name) {
+        Some("komorebi") => start_komorebi(paths, dry_run, ledger, t0),
+        Some("yasb") => start_yasb(dry_run, ledger, t0),
+        Some("whkd") => start_whkd(paths, dry_run, ledger, t0),
+        Some(aux @ ("Flow.Launcher" | "EarTrumpet")) => start_auxiliary(aux, dry_run, ledger, t0),
+        _ => Err(RunnerError::Other(format!("unknown service: {name}"))),
     }
 }
 
@@ -388,19 +419,20 @@ fn stop_service_inner(
     dry_run: bool,
     ledger: &mut DryRunLedger,
 ) -> Result<(), RunnerError> {
-    match name {
-        "komorebi" => {
+    match canonical_service_image_name(name) {
+        Some("komorebi") => {
             if dry_run {
                 ledger.record("stop", "komorebi", "komorebic stop", None);
                 return Ok(());
             }
             // First try graceful shutdown via komorebic.
-            let _ = Command::new("komorebic").arg("stop").output();
+            let _ = hidden_command("komorebic").arg("stop").output();
             // Give it 2 s, then forcibly terminate.
             std::thread::sleep(Duration::from_secs(2));
             kill_by_name("komorebi", false, ledger)
         }
-        other => kill_by_name(other, dry_run, ledger),
+        Some(canonical) => kill_by_name(canonical, dry_run, ledger),
+        None => kill_by_name(name, dry_run, ledger),
     }
 }
 
@@ -516,22 +548,65 @@ pub fn get_all_service_statuses() -> Result<Vec<ServiceInfo>, RunnerError> {
 // Win32 process introspection helpers (via tasklist to avoid extra features)
 // ---------------------------------------------------------------------------
 
+/// Parse a single CSV line respecting double-quoted fields and escaped `""` quotes.
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                if in_quotes && chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+            }
+            ',' if !in_quotes => {
+                fields.push(std::mem::take(&mut current));
+            }
+            _ => current.push(c),
+        }
+    }
+    fields.push(current);
+    fields
+}
+
+/// Parse a `tasklist` memory string (e.g. `"12,345 K"` or `"12.345 K"`) into bytes.
+fn parse_tasklist_memory_bytes(mem_str: &str) -> Option<u64> {
+    let digits: String = mem_str.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse::<u64>().ok().map(|kb| kb * 1024)
+}
+
 /// Returns `true` if at least one process with the given image name is running.
 /// Uses `tasklist /FI "IMAGENAME eq <name>.exe" /NH /FO CSV` to avoid needing
 /// ToolHelp Windows crate features that aren't in `runner/Cargo.toml`.
 fn is_process_running(name: &str) -> bool {
-    let exe = if name.to_lowercase().ends_with(".exe") {
-        name.to_string()
+    let image = canonical_service_image_name(name).unwrap_or(name);
+    let exe = if image.to_lowercase().ends_with(".exe") {
+        image.to_string()
     } else {
-        format!("{name}.exe")
+        format!("{image}.exe")
     };
     let filter = format!("IMAGENAME eq {exe}");
-    Command::new("tasklist")
+    hidden_command("tasklist")
         .args(["/FI", &filter, "/NH", "/FO", "CSV"])
         .output()
         .map(|o| {
             let out = String::from_utf8_lossy(&o.stdout);
-            out.contains(&exe)
+            out.lines().any(|line| {
+                let fields = parse_csv_line(line);
+                fields
+                    .first()
+                    .map(|f| f.trim().eq_ignore_ascii_case(&exe))
+                    .unwrap_or(false)
+            })
         })
         .unwrap_or(false)
 }
@@ -539,23 +614,23 @@ fn is_process_running(name: &str) -> bool {
 /// Return the PID of the first process matching the image name, or `None`.
 /// Parses CSV output from `tasklist`.
 fn process_pid_by_name(name: &str) -> Option<u32> {
-    let exe = if name.to_lowercase().ends_with(".exe") {
-        name.to_string()
+    let image = canonical_service_image_name(name).unwrap_or(name);
+    let exe = if image.to_lowercase().ends_with(".exe") {
+        image.to_string()
     } else {
-        format!("{name}.exe")
+        format!("{image}.exe")
     };
     let filter = format!("IMAGENAME eq {exe}");
-    let output = Command::new("tasklist")
+    let output = hidden_command("tasklist")
         .args(["/FI", &filter, "/NH", "/FO", "CSV"])
         .output()
         .ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     // CSV format: "image.exe","PID","Session","Num","Mem Usage"
     for line in stdout.lines() {
-        let fields: Vec<&str> = line.split(',').collect();
-        if fields.len() >= 2 {
-            let pid_str = fields[1].trim().trim_matches('"');
-            if let Ok(pid) = pid_str.parse::<u32>() {
+        let fields = parse_csv_line(line);
+        if fields.len() >= 2 && fields[0].trim().eq_ignore_ascii_case(&exe) {
+            if let Ok(pid) = fields[1].trim().parse::<u32>() {
                 return Some(pid);
             }
         }
@@ -566,7 +641,7 @@ fn process_pid_by_name(name: &str) -> Option<u32> {
 /// Return working-set memory (bytes) for a process by PID via `tasklist /FI "PID eq <pid>"`.
 fn process_memory_bytes(pid: u32) -> Option<u64> {
     let filter = format!("PID eq {pid}");
-    let output = Command::new("tasklist")
+    let output = hidden_command("tasklist")
         .args(["/FI", &filter, "/NH", "/FO", "CSV"])
         .output()
         .ok()?;
@@ -574,17 +649,10 @@ fn process_memory_bytes(pid: u32) -> Option<u64> {
     // CSV: "image.exe","PID","Session","Num","Mem Usage"
     // Mem Usage is e.g. "12,345 K"
     for line in stdout.lines() {
-        let fields: Vec<&str> = line.split(',').collect();
+        let fields = parse_csv_line(line);
         if fields.len() >= 5 {
-            let mem_str = fields[4].trim().trim_matches('"');
-            // Strip " K" and commas, parse as KB
-            let kb_str: String = mem_str
-                .replace(" K", "")
-                .replace(',', "")
-                .trim()
-                .to_string();
-            if let Ok(kb) = kb_str.parse::<u64>() {
-                return Some(kb * 1024);
+            if let Some(bytes) = parse_tasklist_memory_bytes(fields[4].trim()) {
+                return Some(bytes);
             }
         }
     }
@@ -725,5 +793,34 @@ mod tests {
         let roundtrip: DryRunLedger = serde_json::from_str(&json).unwrap();
         assert_eq!(roundtrip.entries.len(), ledger.entries.len());
         assert_eq!(roundtrip.actions.len(), ledger.actions.len());
+    }
+
+    #[test]
+    fn test_parse_csv_line_with_quoted_commas() {
+        let line = r#""komorebi.exe","1234","Console","1","12,345 K""#;
+        let fields = parse_csv_line(line);
+        assert_eq!(fields.len(), 5);
+        assert_eq!(fields[0], "komorebi.exe");
+        assert_eq!(fields[1], "1234");
+        assert_eq!(fields[4], "12,345 K");
+        assert_eq!(parse_tasklist_memory_bytes(&fields[4]), Some(12_345 * 1024));
+    }
+
+    #[test]
+    fn test_canonical_service_image_name_shared_mapping() {
+        assert_eq!(canonical_service_image_name("flow"), Some("Flow.Launcher"));
+        assert_eq!(
+            canonical_service_image_name("flow-launcher"),
+            Some("Flow.Launcher")
+        );
+        assert_eq!(
+            canonical_service_image_name("Flow.Launcher"),
+            Some("Flow.Launcher")
+        );
+        assert_eq!(
+            canonical_service_image_name("eartrumpet"),
+            Some("EarTrumpet")
+        );
+        assert_eq!(canonical_service_image_name("unknown"), None);
     }
 }

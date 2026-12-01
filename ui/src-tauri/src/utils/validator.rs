@@ -73,6 +73,18 @@ pub fn validate_whkdrc_syntax(content: &str) -> Result<(), AppError> {
             continue;
         }
 
+        // Allow WHKD `.shell <shell_name>` directives (e.g. `.shell powershell`)
+        if let Some(rest) = trimmed_line.strip_prefix(".shell") {
+            if rest.starts_with(char::is_whitespace) && !rest.trim().is_empty() {
+                continue;
+            }
+            return Err(AppError::validation(format!(
+                "Syntax error in whkdrc at line {}: invalid .shell directive '{}'",
+                line_index + 1,
+                trimmed_line
+            )));
+        }
+
         // Whkd binding format requires: <modifiers + key> : <command>
         let line_parts: Vec<&str> = trimmed_line.splitn(2, ':').collect();
         if line_parts.len() != 2 {
@@ -325,26 +337,26 @@ pub fn validate_safe_name(name: &str) -> Result<(), AppError> {
         )));
     }
 
-    if trimmed.starts_with('-') || trimmed.starts_with('.') {
+    if trimmed.starts_with('-') || trimmed.starts_with('.') || trimmed.ends_with('.') {
         return Err(AppError::validation(format!(
-            "Name cannot start with '-' or '.': '{}'",
+            "Name cannot start with '-' or '.' or end with '.': '{}'",
             name
         )));
     }
 
-    if trimmed.len() > 128 {
+    if trimmed.chars().count() > 64 {
         return Err(AppError::validation(format!(
-            "Name exceeds maximum allowed length of 128 characters: '{}'",
+            "Name exceeds maximum allowed length of 64 characters: '{}'",
             name
         )));
     }
 
     if !trimmed
         .chars()
-        .all(|c| c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.')
+        .all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_' || c == '.')
     {
         return Err(AppError::validation(format!(
-            "Name contains invalid characters: '{}'. Only alphanumeric, spaces, dashes, underscores, and dots are permitted.",
+            "Name contains invalid characters: '{}'. Only ASCII alphanumeric, spaces, dashes, underscores, and dots are permitted.",
             name
         )));
     }
@@ -615,7 +627,10 @@ alt + shift + enter : komorebic toggle-monocle
         assert!(validate_safe_name("Tokyo Night Dark").is_ok());
         assert!(validate_safe_name("balanced-2").is_ok());
         assert!(validate_safe_name("dark_theme.v1").is_ok());
+        assert!(validate_safe_name(&"a".repeat(64)).is_ok());
 
+        assert!(validate_safe_name(&"a".repeat(65)).is_err());
+        assert!(validate_safe_name("trailing.").is_err());
         assert!(validate_safe_name("../traversal").is_err());
         assert!(validate_safe_name("..\\traversal").is_err());
         assert!(validate_safe_name("").is_err());
@@ -624,6 +639,15 @@ alt + shift + enter : komorebic toggle-monocle
         assert!(validate_safe_name(".hidden").is_err());
         assert!(validate_safe_name("evil;rm -rf /").is_err());
         assert!(validate_safe_name("null\0byte").is_err());
+    }
+
+    #[test]
+    fn test_whkdrc_validation_allows_shell_directive() {
+        let valid = ".shell powershell\n# Comment\nalt + h : komorebic focus left\n";
+        assert!(validate_syntax(valid, ConfigFormat::Whkdrc).is_ok());
+
+        let invalid_empty_shell = ".shell\nalt + h : komorebic focus left\n";
+        assert!(validate_syntax(invalid_empty_shell, ConfigFormat::Whkdrc).is_err());
     }
 
     #[test]

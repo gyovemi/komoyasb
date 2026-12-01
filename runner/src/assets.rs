@@ -53,6 +53,18 @@ pub fn extract_embedded_defaults(
     Ok(report)
 }
 
+/// Returns `true` if an embedded file is a runtime marker or backup artifact
+/// that should never be materialized into user state (e.g. `.current_perf`, `*.bak`).
+fn should_skip_embedded_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    name.starts_with('.')
+        || name.ends_with(".bak")
+        || name.ends_with(".backup")
+        || name.ends_with(".tmp")
+}
+
 /// Recursively walk a `Dir` and materialise its files under `base/root_prefix`.
 ///
 /// In `include_dir` 0.7, `file.path()` is already relative to the root `Dir`
@@ -66,6 +78,9 @@ fn extract_dir(
 ) {
     let root_dest = base.join(root_prefix);
     for file in dir.files() {
+        if should_skip_embedded_file(file.path()) {
+            continue;
+        }
         let dest = root_dest.join(file.path());
         write_bytes(&dest, file.contents(), force, report);
     }
@@ -209,5 +224,17 @@ mod tests {
     #[test]
     fn test_get_embedded_file_missing() {
         assert!(get_embedded_file("nonexistent/file.txt").is_none());
+    }
+
+    #[test]
+    fn test_should_skip_embedded_markers_and_backups() {
+        assert!(should_skip_embedded_file(Path::new(".current_perf")));
+        assert!(should_skip_embedded_file(Path::new(
+            "themes/.current_theme"
+        )));
+        assert!(should_skip_embedded_file(Path::new("dark.json.bak")));
+        assert!(should_skip_embedded_file(Path::new("config.yaml.backup")));
+        assert!(should_skip_embedded_file(Path::new("temp.tmp")));
+        assert!(!should_skip_embedded_file(Path::new("dark.json")));
     }
 }

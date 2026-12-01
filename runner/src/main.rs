@@ -74,6 +74,7 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
     let rootless = is_rootless(opts.no_admin);
     let sandbox = std::env::var("UI_SANDBOX_DIR")
         .ok()
+        .filter(|s| !s.trim().is_empty())
         .map(std::path::PathBuf::from);
     let dry_run = opts.dry_run || sandbox.is_some();
 
@@ -99,17 +100,22 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
                 );
             } else {
                 // Full stack start: sync templates then launch all services.
-                if !dry_run {
+                if !dry_run || sandbox.is_some() {
                     // Bootstrap embedded assets if first run
                     let _ = assets::extract_embedded_defaults(&state_root, false);
-
-                    // Build a RuntimeConfig for the current theme/profile.
-                    let cfg = RuntimeConfig::load(
-                        opts.theme.as_deref(),
-                        opts.profile.as_deref(),
-                        sandbox.as_deref(),
-                    )?;
-                    render::sync_all_templates(&cfg, dry_run, sandbox.as_deref())?;
+                }
+                // Build a RuntimeConfig for the current theme/profile and sync templates
+                // (in dry-run mode this records the dry-run ledger without mutating host files).
+                match RuntimeConfig::load(
+                    opts.theme.as_deref(),
+                    opts.profile.as_deref(),
+                    sandbox.as_deref(),
+                ) {
+                    Ok(cfg) => {
+                        render::sync_all_templates(&cfg, dry_run, sandbox.as_deref())?;
+                    }
+                    Err(e) if !dry_run => return Err(e),
+                    Err(_) => {}
                 }
                 let report = start_full_stack(&paths, dry_run)?;
                 for svc in &report.services {
@@ -258,18 +264,32 @@ fn dispatch(opts: CliOptions) -> Result<(), RunnerError> {
         // Launch Tauri UI
         // ------------------------------------------------------------------
         Action::Ui => {
-            // Locate and launch the Tauri control center next to the runner.
+            // Locate and launch the Tauri control center next to the runner,
+            // falling back to the standard NSIS per-user installation path.
             let exe_dir = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.to_path_buf()))
                 .unwrap_or_default();
-            let ui_exe = exe_dir.join("komoyasb-control-center.exe");
-            if !ui_exe.exists() {
+            let adjacent_ui = exe_dir.join("komoyasb-control-center.exe");
+            let nsis_ui = std::env::var("LOCALAPPDATA")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .map(|local| {
+                    std::path::PathBuf::from(local)
+                        .join("Programs")
+                        .join("Komoyasb Control Center")
+                        .join("komoyasb-control-center.exe")
+                });
+            let ui_exe = if adjacent_ui.exists() {
+                adjacent_ui
+            } else if let Some(candidate) = nsis_ui.filter(|p| p.exists()) {
+                candidate
+            } else {
                 return Err(RunnerError::Other(format!(
                     "Control Center binary not found: {}",
-                    ui_exe.display()
+                    adjacent_ui.display()
                 )));
-            }
+            };
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             std::process::Command::new(&ui_exe)
