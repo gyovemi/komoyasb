@@ -398,15 +398,6 @@ All shortcuts use ergonomic, conflict-free vim motions:
 ## Documentation & Governance
 
 - [Multi-Agent Orchestration Guide](AGENTS.md)
-- [Architecture Blueprint](docs/ARCHITECTURE.md)
-- [Two-Tier Sandbox Testing Guide](docs/SANDBOX_GUIDE.md)
-- [Sandbox Architecture Specification](docs/SANDBOX_ARCHITECTURE.md)
-- [Performance Architecture](docs/PERFORMANCE_ARCHITECTURE.md)
-- [Security & Rootless Specification](docs/SECURITY_ROOTLESS_ARCHITECTURE.md)
-- [Release Runbook & Checklist](docs/RELEASE_CHECKLIST.md)
-- [Contributing Guide](CONTRIBUTING.md)
-- [Security Policy](SECURITY.md)
-- [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 
 ---
