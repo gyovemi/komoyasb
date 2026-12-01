@@ -218,15 +218,30 @@ export function assertValidSnapshotTimestamp(timestamp: string): void {
 // ==========================================
 
 /**
- * Validates a single hotkey binding's key and command fields against injection characters.
+ * Validates a single hotkey binding's fields against injection characters.
  */
-export function validateHotkeyBinding(binding: { key: string; command: string }): ValidationResult {
+export function validateHotkeyBinding(binding: {
+  key: string;
+  command: string;
+  rawComment?: string;
+  modifiers?: string[];
+}): ValidationResult {
   const injectionPattern = /[\r\n\0]/;
   if (injectionPattern.test(binding.key)) {
     return { valid: false, error: 'Hotkey key field contains invalid line-break or null characters.' };
   }
   if (injectionPattern.test(binding.command)) {
     return { valid: false, error: 'Hotkey command field contains invalid line-break or null characters.' };
+  }
+  if (binding.rawComment && injectionPattern.test(binding.rawComment)) {
+    return { valid: false, error: 'Hotkey comment field contains invalid line-break or null characters.' };
+  }
+  if (binding.modifiers) {
+    for (const mod of binding.modifiers) {
+      if (injectionPattern.test(mod)) {
+        return { valid: false, error: 'Hotkey modifier contains invalid line-break or null characters.' };
+      }
+    }
   }
   return { valid: true };
 }
@@ -235,7 +250,9 @@ export function validateHotkeyBinding(binding: { key: string; command: string })
  * Asserts that all hotkey bindings are free of injection characters.
  * @throws {AppError} If any binding is invalid.
  */
-export function assertValidHotkeyBindings(bindings: Array<{ key: string; command: string }>): void {
+export function assertValidHotkeyBindings(
+  bindings: Array<{ key: string; command: string; rawComment?: string; modifiers?: string[] }>
+): void {
   for (const binding of bindings) {
     const result = validateHotkeyBinding(binding);
     if (!result.valid) {
@@ -292,7 +309,15 @@ export function assertValidWindhawkModId(modId: string): void {
   }
 }
 
-const ALLOWED_PROFILE_TIERS = ['power-saver', 'balanced', 'performance', 'ultra-low'] as const;
+const ALLOWED_PROFILE_TIERS = [
+  'ultra-low',
+  'balanced',
+  'visual-rich',
+  'gaming',
+  'custom',
+  'power-saver',
+  'performance',
+] as const;
 
 /**
  * Asserts that a performance profile tier is valid.

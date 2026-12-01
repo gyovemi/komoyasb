@@ -104,6 +104,13 @@ describe('FluentFlyoutEditor', () => {
       })
     );
 
+    fireEvent.change(comboboxes[2], { target: { value: 'None' } });
+    expect(handleChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        Appearance: expect.objectContaining({ Backdrop: 'None' }),
+      })
+    );
+
     // Corner radius slider and opacity slider
     const sliders = container.querySelectorAll('input[type="range"]');
     fireEvent.change(sliders[2], { target: { value: '14' } });

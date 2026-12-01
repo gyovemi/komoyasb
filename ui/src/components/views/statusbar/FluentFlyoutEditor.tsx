@@ -221,7 +221,7 @@ export const FluentFlyoutEditor: React.FC<FluentFlyoutEditorProps> = ({ config, 
                   { value: 'MicaAlt', label: 'Mica Alt (Layered Modern)' },
                   { value: 'Mica', label: 'Mica (Hardware Efficient)' },
                   { value: 'Acrylic', label: 'Acrylic (Heavy Blur)' },
-                  { value: 'Default', label: 'Solid Fallback' },
+                  { value: 'None', label: 'None (Solid Fallback)' },
                 ]}
                 onChange={(selectedBackdrop) => updateAppearance('Backdrop', selectedBackdrop as FluentFlyoutConfig['Appearance']['Backdrop'])}
               />

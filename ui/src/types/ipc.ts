@@ -128,7 +128,7 @@ export interface KomorebiConfig {
   border: boolean;
   border_width: number;
   border_offset: number;
-  border_style: 'Rounded' | 'Square';
+  border_style: 'rounded' | 'square';
   border_colours: KomorebiBorderColours;
   mouse_follows_focus: boolean;
   focus_follows_mouse: 'Komorebi' | 'Windows' | null;
@@ -195,7 +195,7 @@ export interface YasbBlurEffect {
   acrylic: boolean;
   dark: boolean;
   round_corners: boolean;
-  round_corners_type: 'normal' | 'small';
+  round_corners_type: 'normal' | 'small' | 'none';
   border_color: string;
 }
 
@@ -237,7 +237,7 @@ export interface YasbConfig {
 
 export interface FluentFlyoutAppearance {
   Theme: 'dark' | 'light';
-  Backdrop: 'MicaAlt' | 'Mica' | 'Acrylic' | 'Default';
+  Backdrop: 'MicaAlt' | 'Mica' | 'Acrylic' | 'None';
   AccentColor: string;
   AccentSecondaryColor: string;
   BackgroundColor: string;
@@ -302,7 +302,7 @@ export interface FlowSettings {
   Font: string;
   CustomAccentColor: string;
   UseWindowsAccentColor: boolean;
-  SearchWindowEffect: 'Mica' | 'Acrylic' | 'None';
+  SearchWindowEffect: 'Mica' | 'Acrylic' | 'Blur' | 'None';
   BorderRadius: number;
   Opacity: number;
   MaxResultsToShow: number;

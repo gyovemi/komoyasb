@@ -32,7 +32,7 @@ describe('TilingView', () => {
       border: true,
       border_width: 2,
       border_offset: -1,
-      border_style: 'Rounded',
+      border_style: 'rounded',
       border_colours: {
         single: '#7aa2f7',
         stack: '#bb9af7',

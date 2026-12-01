@@ -203,6 +203,14 @@ describe('ipc client', () => {
       expect(mockInvoke).toHaveBeenCalledWith('save_hotkeys', { hotkeys: bindings });
     });
 
+    it('saveHotkeys rejects bindings with newline injection before invoke', () => {
+      const badBindings: HotkeyBinding[] = [
+        { id: 'b-bad', category: 'custom', modifiers: ['alt'], key: 'q', command: 'close\nwin+r : calc' },
+      ];
+      expect(() => tilingApi.saveHotkeys(badBindings)).toThrowError(/line-break or null/);
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
     it('validateHotkeys calls validate_hotkeys with candidate bindings', async () => {
       const conflicts = [{ keyCombo: 'Alt+q', existingCommand: 'close', proposedCommand: 'quit' }];
       mockInvoke.mockResolvedValueOnce(conflicts);
@@ -210,6 +218,14 @@ describe('ipc client', () => {
       const res = await tilingApi.validateHotkeys(bindings);
       expect(mockInvoke).toHaveBeenCalledWith('validate_hotkeys', { hotkeys: bindings });
       expect(res).toEqual(conflicts);
+    });
+
+    it('validateHotkeys rejects bindings with null bytes before invoke', () => {
+      const badBindings: HotkeyBinding[] = [
+        { id: 'b-bad', category: 'custom', modifiers: ['alt'], key: 'q\0', command: 'close' },
+      ];
+      expect(() => tilingApi.validateHotkeys(badBindings)).toThrowError(/line-break or null/);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
@@ -271,6 +287,12 @@ describe('ipc client', () => {
       await statusBarApi.setEarTrumpetConfig(cfg);
       expect(mockInvoke).toHaveBeenCalledWith('set_eartrumpet_config', { config: cfg });
     });
+
+    it('setEarTrumpetConfig rejects invalid theme before invoke', () => {
+      const cfg = { theme: 'Invalid' } as unknown as EarTrumpetConfig;
+      expect(() => statusBarApi.setEarTrumpetConfig(cfg)).toThrowError(/EarTrumpet theme/);
+      expect(mockInvoke).not.toHaveBeenCalled();
+    });
   });
 
   describe('modsApi', () => {
@@ -299,8 +321,13 @@ describe('ipc client', () => {
 
     it('setWindhawkModState calls set_windhawk_mod_state with modId and enabled', async () => {
       mockInvoke.mockResolvedValueOnce(undefined);
-      await modsApi.setWindhawkModState('taskbar-height', false);
-      expect(mockInvoke).toHaveBeenCalledWith('set_windhawk_mod_state', { modId: 'taskbar-height', enabled: false });
+      await modsApi.setWindhawkModState('taskbar-autohide', false);
+      expect(mockInvoke).toHaveBeenCalledWith('set_windhawk_mod_state', { modId: 'taskbar-autohide', enabled: false });
+    });
+
+    it('setWindhawkModState rejects unknown modId before invoke', () => {
+      expect(() => modsApi.setWindhawkModState('evil-mod', true)).toThrowError(/Windhawk mod ID/);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
   });
 
@@ -346,6 +373,11 @@ describe('ipc client', () => {
       mockInvoke.mockResolvedValueOnce(undefined);
       await systemApi.serviceAction('komorebi', 'restart');
       expect(mockInvoke).toHaveBeenCalledWith('service_action', { name: 'komorebi', action: 'restart' });
+    });
+
+    it('serviceAction rejects unknown service name before invoke', () => {
+      expect(() => systemApi.serviceAction('unknown-service', 'stop')).toThrowError(/Service name/);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
 
     it('applySyncTheme calls apply_sync_theme with dryRun', async () => {
@@ -414,6 +446,11 @@ describe('ipc client', () => {
       const res = await performanceApi.setPerformanceProfile('ultra-low', true);
       expect(mockInvoke).toHaveBeenCalledWith('set_performance_profile', { profile: 'ultra-low', dryRun: true });
       expect(res).toEqual(applyResult);
+    });
+
+    it('setPerformanceProfile rejects unknown profile tier before invoke', () => {
+      expect(() => performanceApi.setPerformanceProfile('invalid-tier', true)).toThrowError(/Profile tier/);
+      expect(mockInvoke).not.toHaveBeenCalled();
     });
 
     it('savePerformanceConfig calls save_performance_config with config', async () => {
