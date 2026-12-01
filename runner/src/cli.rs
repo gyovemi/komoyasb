@@ -175,15 +175,19 @@ fn next_value(args: &[String], i: usize, flag: &str) -> Result<String, RunnerErr
         .ok_or_else(|| RunnerError::Other(format!("{flag} requires a value")))
 }
 
-/// Canonicalize and guard against path traversal.
+/// Guard against path traversal, absolute paths, UNC/device prefixes, and null bytes.
 fn sanitize_ledger_path(raw: String) -> Result<PathBuf, RunnerError> {
+    if raw.contains('\0') {
+        return Err(RunnerError::PathTraversal(raw));
+    }
     let path = PathBuf::from(&raw);
-    // Reject paths that try to traverse upward
     if path.components().any(|c| {
         matches!(
             c,
-            std::path::Component::ParentDir | std::path::Component::Prefix(_)
-        ) && raw.contains("..")
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
     }) {
         return Err(RunnerError::PathTraversal(raw));
     }
@@ -301,6 +305,15 @@ mod tests {
         let opts =
             parse_args_from(&args(&["--dry-run", "--ledger", "output/ledger.json"])).unwrap();
         assert_eq!(opts.ledger_path, Some(PathBuf::from("output/ledger.json")));
+    }
+
+    #[test]
+    fn test_ledger_option_rejects_unsafe_paths() {
+        assert!(parse_args_from(&args(&["--ledger", r"C:\temp\ledger.json"])).is_err());
+        assert!(parse_args_from(&args(&["--ledger", r"\\server\share\ledger.json"])).is_err());
+        assert!(parse_args_from(&args(&["--ledger", r"\root\ledger.json"])).is_err());
+        assert!(parse_args_from(&args(&["--ledger", "../escape/ledger.json"])).is_err());
+        assert!(parse_args_from(&args(&["--ledger", "output/bad\0.json"])).is_err());
     }
 
     #[test]

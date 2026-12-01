@@ -62,7 +62,7 @@ fn test_cli_parsing_options_and_flags() {
         "--no-admin".to_string(),
         "--dry-run".to_string(),
         "--ledger".to_string(),
-        "C:\\temp\\ledger.json".to_string(),
+        "output/ledger.json".to_string(),
     ];
 
     let opts = parse_args_from(&args).expect("Valid args should succeed");
@@ -72,10 +72,7 @@ fn test_cli_parsing_options_and_flags() {
     assert_eq!(opts.service.as_deref(), Some("komorebi"));
     assert!(opts.no_admin);
     assert!(opts.dry_run);
-    assert_eq!(
-        opts.ledger_path,
-        Some(PathBuf::from("C:\\temp\\ledger.json"))
-    );
+    assert_eq!(opts.ledger_path, Some(PathBuf::from("output/ledger.json")));
 }
 
 #[test]

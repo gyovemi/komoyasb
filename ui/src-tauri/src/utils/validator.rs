@@ -176,22 +176,61 @@ pub fn validate_safe_path(path: &Path, allowed_roots: &[PathBuf]) -> Result<Path
         }
     }
 
-    // 2. Canonicalize or normalize
-    let resolved_candidate = if path.exists() {
-        if let Ok(canon) = fs::canonicalize(path) {
-            strip_unc_prefix(&canon)
-        } else {
-            strip_unc_prefix(path)
-        }
-    } else if path.is_relative() {
-        // Resolve relative to the primary allowed root if available
+    // 2. Canonicalize or normalize (fail-closed if canonicalization fails;
+    //    for non-existent paths, canonicalize the nearest existing ancestor and re-append tail)
+    let candidate = if path.is_relative() {
         if let Some(primary_root) = allowed_roots.first() {
             primary_root.join(path)
         } else {
             path.to_path_buf()
         }
     } else {
-        strip_unc_prefix(path)
+        path.to_path_buf()
+    };
+
+    let resolved_candidate = if candidate.exists() {
+        let canon = fs::canonicalize(&candidate).map_err(|e| {
+            AppError::sandbox(format!(
+                "Failed to canonicalize path '{}': {}",
+                candidate.display(),
+                e
+            ))
+        })?;
+        strip_unc_prefix(&canon)
+    } else {
+        let mut tail_segments: Vec<std::ffi::OsString> = Vec::new();
+        let mut current = candidate.as_path();
+        let mut resolved_ancestor: Option<PathBuf> = None;
+
+        while let Some(parent) = current.parent() {
+            if let Some(file_name) = current.file_name() {
+                tail_segments.push(file_name.to_os_string());
+            }
+            if parent.as_os_str().is_empty() {
+                break;
+            }
+            if parent.exists() {
+                let canon_parent = fs::canonicalize(parent).map_err(|e| {
+                    AppError::sandbox(format!(
+                        "Failed to canonicalize ancestor '{}': {}",
+                        parent.display(),
+                        e
+                    ))
+                })?;
+                resolved_ancestor = Some(strip_unc_prefix(&canon_parent));
+                break;
+            }
+            current = parent;
+        }
+
+        if let Some(mut base) = resolved_ancestor {
+            for seg in tail_segments.into_iter().rev() {
+                base.push(seg);
+            }
+            base
+        } else {
+            strip_unc_prefix(&candidate)
+        }
     };
 
     // 3. Allowed roots boundary check
@@ -213,61 +252,54 @@ pub fn validate_safe_path(path: &Path, allowed_roots: &[PathBuf]) -> Result<Path
     Ok(resolved_candidate)
 }
 
-/// Resolves standard permissible roots: repo root, ~/.config, AppData, LocalAppData, and sandbox root.
+/// Resolves standard permissible roots: repo root, ~/.config, application-scoped AppData/LocalAppData
+/// subdirectories (`komoyasb`, `FlowLauncher`, `FluentFlyout`), and non-empty `UI_SANDBOX_DIR`.
 pub fn get_default_allowed_roots(repo_root: &Path) -> Vec<PathBuf> {
     let mut roots = Vec::new();
 
+    let push_root = |roots: &mut Vec<PathBuf>, dir: PathBuf| {
+        if let Ok(c) = fs::canonicalize(&dir) {
+            roots.push(strip_unc_prefix(&c));
+        } else {
+            roots.push(strip_unc_prefix(&dir));
+        }
+    };
+
     // 1. Repo root
-    if let Ok(c) = fs::canonicalize(repo_root) {
-        roots.push(strip_unc_prefix(&c));
-    } else {
-        roots.push(strip_unc_prefix(repo_root));
-    }
+    push_root(&mut roots, repo_root.to_path_buf());
 
     // 2. ~/.config
     if let Ok(userprofile) = std::env::var("USERPROFILE") {
-        let config_dir = PathBuf::from(&userprofile).join(".config");
-        if let Ok(c) = fs::canonicalize(&config_dir) {
-            roots.push(strip_unc_prefix(&c));
-        } else {
-            roots.push(config_dir);
+        if !userprofile.trim().is_empty() {
+            push_root(&mut roots, PathBuf::from(&userprofile).join(".config"));
         }
     } else if let Ok(home) = std::env::var("HOME") {
-        let config_dir = PathBuf::from(&home).join(".config");
-        if let Ok(c) = fs::canonicalize(&config_dir) {
-            roots.push(strip_unc_prefix(&c));
-        } else {
-            roots.push(config_dir);
+        if !home.trim().is_empty() {
+            push_root(&mut roots, PathBuf::from(&home).join(".config"));
         }
     }
 
-    // 3. %APPDATA%
+    // 3. Application-scoped %APPDATA% subdirectories
     if let Ok(appdata) = std::env::var("APPDATA") {
-        let appdata_dir = PathBuf::from(&appdata);
-        if let Ok(c) = fs::canonicalize(&appdata_dir) {
-            roots.push(strip_unc_prefix(&c));
-        } else {
-            roots.push(appdata_dir);
+        if !appdata.trim().is_empty() {
+            let appdata_dir = PathBuf::from(&appdata);
+            push_root(&mut roots, appdata_dir.join("komoyasb"));
+            push_root(&mut roots, appdata_dir.join("FlowLauncher"));
+            push_root(&mut roots, appdata_dir.join("FluentFlyout"));
         }
     }
 
-    // 4. %LOCALAPPDATA%
+    // 4. Application-scoped %LOCALAPPDATA% subdirectory
     if let Ok(localappdata) = std::env::var("LOCALAPPDATA") {
-        let localappdata_dir = PathBuf::from(&localappdata);
-        if let Ok(c) = fs::canonicalize(&localappdata_dir) {
-            roots.push(strip_unc_prefix(&c));
-        } else {
-            roots.push(localappdata_dir);
+        if !localappdata.trim().is_empty() {
+            push_root(&mut roots, PathBuf::from(&localappdata).join("komoyasb"));
         }
     }
 
-    // 5. UI_SANDBOX_DIR (if set)
+    // 5. UI_SANDBOX_DIR (if set and non-empty)
     if let Ok(sandbox_dir) = std::env::var("UI_SANDBOX_DIR") {
-        let s_path = PathBuf::from(&sandbox_dir);
-        if let Ok(c) = fs::canonicalize(&s_path) {
-            roots.push(strip_unc_prefix(&c));
-        } else {
-            roots.push(s_path);
+        if !sandbox_dir.trim().is_empty() {
+            push_root(&mut roots, PathBuf::from(&sandbox_dir));
         }
     }
 
@@ -289,6 +321,13 @@ pub fn validate_safe_name(name: &str) -> Result<(), AppError> {
     {
         return Err(AppError::sandbox(format!(
             "Path traversal or directory separator detected in name: '{}'",
+            name
+        )));
+    }
+
+    if trimmed.starts_with('-') || trimmed.starts_with('.') {
+        return Err(AppError::validation(format!(
+            "Name cannot start with '-' or '.': '{}'",
             name
         )));
     }
@@ -360,6 +399,22 @@ pub fn validate_eartrumpet_theme(theme: &str) -> Result<(), AppError> {
         Err(AppError::validation(format!(
             "Invalid EarTrumpet theme '{}'. Allowed values are: 'System', 'Dark', 'Light'",
             theme
+        )))
+    }
+}
+
+/// Allowed managed service identifiers.
+pub const ALLOWED_SERVICES: &[&str] = &["komorebi", "whkd", "yasb", "watchdog", "all"];
+
+/// Validates a managed service name against the strict whitelist.
+pub fn validate_service_name(service: &str) -> Result<(), AppError> {
+    if ALLOWED_SERVICES.contains(&service) {
+        Ok(())
+    } else {
+        Err(AppError::validation(format!(
+            "Invalid service name '{}'. Allowed values are: {}",
+            service,
+            ALLOWED_SERVICES.join(", ")
         )))
     }
 }
@@ -564,8 +619,48 @@ alt + shift + enter : komorebic toggle-monocle
         assert!(validate_safe_name("../traversal").is_err());
         assert!(validate_safe_name("..\\traversal").is_err());
         assert!(validate_safe_name("").is_err());
+        assert!(validate_safe_name("-Force").is_err());
+        assert!(validate_safe_name(".").is_err());
+        assert!(validate_safe_name(".hidden").is_err());
         assert!(validate_safe_name("evil;rm -rf /").is_err());
         assert!(validate_safe_name("null\0byte").is_err());
+    }
+
+    #[test]
+    fn test_validate_safe_path_nonexistent_child_resolves_ancestor() {
+        let temp = tempdir().unwrap();
+        let root = temp.path().to_path_buf();
+        let allowed = vec![root.clone()];
+
+        let nonexistent = root.join("nested").join("new_theme.json");
+        let validated = validate_safe_path(&nonexistent, &allowed);
+        assert!(validated.is_ok());
+        assert!(validated.unwrap().ends_with("new_theme.json"));
+    }
+
+    #[test]
+    fn test_validate_service_name() {
+        for svc in ALLOWED_SERVICES {
+            assert!(validate_service_name(svc).is_ok());
+        }
+        assert!(validate_service_name("explorer").is_err());
+        assert!(validate_service_name("komorebi; calc.exe").is_err());
+    }
+
+    #[test]
+    fn test_get_default_allowed_roots_scopes_appdata() {
+        let temp = tempdir().unwrap();
+        let roots = get_default_allowed_roots(temp.path());
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let bare_appdata = strip_unc_prefix(Path::new(&appdata));
+            assert!(
+                !roots.iter().any(|r| r == &bare_appdata),
+                "bare APPDATA must not be in allowed roots"
+            );
+            assert!(roots.iter().any(|r| r.ends_with("komoyasb")));
+            assert!(roots.iter().any(|r| r.ends_with("FlowLauncher")));
+            assert!(roots.iter().any(|r| r.ends_with("FluentFlyout")));
+        }
     }
 
     #[test]

@@ -149,6 +149,11 @@ pub fn expand_computed_tokens(tokens: &mut HashMap<String, String>) {
 /// `state_root` is `%APPDATA%\komoyasb\` (or sandbox).
 pub fn expand_wallpaper_tokens(tokens: &mut HashMap<String, String>, state_root: &Path) {
     if let Some(rel_path) = tokens.get("wallpaper.path").cloned() {
+        if crate::config::guard_traversal(&rel_path).is_err() {
+            tokens.remove("wallpaper.path");
+            tokens.remove("wallpaper.url_path");
+            return;
+        }
         // Build absolute path
         let abs = if Path::new(&rel_path).is_absolute() {
             PathBuf::from(&rel_path)

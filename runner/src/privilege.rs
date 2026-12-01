@@ -88,8 +88,9 @@ pub fn register_hkcu_startup() -> Result<(), RunnerError> {
     let path_str = exe_path
         .to_str()
         .ok_or_else(|| RunnerError::Other("exe path is not valid UTF-8".into()))?;
+    let quoted = format!("\"{path_str}\"");
 
-    unsafe { reg_set_string(STARTUP_KEY, STARTUP_VALUE, path_str) }
+    unsafe { reg_set_string(STARTUP_KEY, STARTUP_VALUE, &quoted) }
 }
 
 /// Removes `komoyasb-run.exe` from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -154,8 +155,15 @@ unsafe fn reg_delete_value(subkey: &str, value_name: &str) -> Result<(), RunnerE
 
     let _guard = RegKeyGuard(hkey);
 
-    RegDeleteValueW(hkey, PCWSTR(value_w.as_ptr()))
-        .map_err(|e| RunnerError::Other(format!("RegDeleteValueW failed: {e}")))?;
+    if let Err(e) = RegDeleteValueW(hkey, PCWSTR(value_w.as_ptr())) {
+        let code = e.code().0 as u32;
+        if code == 0x80070002
+        /* ERROR_FILE_NOT_FOUND */
+        {
+            return Ok(());
+        }
+        return Err(RunnerError::Other(format!("RegDeleteValueW failed: {e}")));
+    }
 
     Ok(())
 }

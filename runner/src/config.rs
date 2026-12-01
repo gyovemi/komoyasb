@@ -179,9 +179,12 @@ pub fn load_theme_json(
             .join("themes")
             .join(format!("{}.json", theme_name))
     } else {
-        // Treat as absolute/relative path; guard against traversal
+        // Treat as absolute/relative path; guard against traversal / UNC / device namespaces
         let candidate = PathBuf::from(theme_name);
-        guard_traversal(candidate.to_str().unwrap_or(""))?;
+        let candidate_str = candidate
+            .to_str()
+            .ok_or_else(|| RunnerError::PathTraversal("theme path is not valid UTF-8".into()))?;
+        guard_traversal(candidate_str)?;
         candidate
     };
 
@@ -298,12 +301,27 @@ impl RuntimeConfig {
 // Safety utilities
 // ---------------------------------------------------------------------------
 
-/// Return an error if `path_str` contains any `..` path traversal sequence.
+/// Return an error if `path_str` contains `..` path traversal, null bytes,
+/// or UNC / device namespace prefixes (`\\server\share`, `\\?\UNC\...`, `\\.\...`).
 pub fn guard_traversal(path_str: &str) -> Result<(), RunnerError> {
+    if path_str.contains('\0') {
+        return Err(RunnerError::PathTraversal(path_str.to_string()));
+    }
     let path = Path::new(path_str);
     for component in path.components() {
-        if component == std::path::Component::ParentDir {
-            return Err(RunnerError::PathTraversal(path_str.to_string()));
+        match component {
+            std::path::Component::ParentDir => {
+                return Err(RunnerError::PathTraversal(path_str.to_string()));
+            }
+            std::path::Component::Prefix(prefix) => match prefix.kind() {
+                std::path::Prefix::UNC(..)
+                | std::path::Prefix::VerbatimUNC(..)
+                | std::path::Prefix::DeviceNS(..) => {
+                    return Err(RunnerError::PathTraversal(path_str.to_string()));
+                }
+                _ => {}
+            },
+            _ => {}
         }
     }
     Ok(())
@@ -360,6 +378,10 @@ mod tests {
     #[test]
     fn test_guard_traversal_reject() {
         assert!(guard_traversal("../../etc/passwd").is_err());
+        assert!(guard_traversal(r"\\attacker\share\evil.json").is_err());
+        assert!(guard_traversal(r"\\?\UNC\attacker\share\evil.json").is_err());
+        assert!(guard_traversal(r"\\.\PhysicalDrive0").is_err());
+        assert!(guard_traversal("configs/theme\0.json").is_err());
     }
 
     #[test]

@@ -5,8 +5,54 @@
 //! shadow directory structure to maintain host system safety.
 
 use crate::error::AppError;
+use crate::utils::validator::strip_unc_prefix;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use uuid::Uuid;
+
+/// RAII guard for a temporary shadow sandbox directory that removes the directory on drop
+/// unless [`TempShadowGuard::keep`] is called.
+#[derive(Debug)]
+pub struct TempShadowGuard {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl TempShadowGuard {
+    /// Returns the filesystem path of the managed temporary shadow directory.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Prevents the directory from being deleted when the guard is dropped, returning its path.
+    pub fn keep(mut self) -> PathBuf {
+        self.keep = true;
+        self.path.clone()
+    }
+}
+
+impl Drop for TempShadowGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+/// Strips `prefix` from `path` using case-insensitive component matching on Windows,
+/// ensuring strict directory boundary matching (so `C:\sandbox_evil` never matches `C:\sandbox`).
+fn strip_prefix_case_insensitive(path: &Path, prefix: &Path) -> Option<PathBuf> {
+    let mut path_comps = path.components();
+    for pre_comp in prefix.components() {
+        let p_comp = path_comps.next()?;
+        if p_comp.as_os_str().to_string_lossy().to_lowercase()
+            != pre_comp.as_os_str().to_string_lossy().to_lowercase()
+        {
+            return None;
+        }
+    }
+    Some(path_comps.collect())
+}
 
 /// Runtime context tracking whether sandbox isolation is active and remapping targets.
 #[derive(Debug, Clone)]
@@ -62,10 +108,9 @@ impl SandboxContext {
     /// Returns [`AppError::IoError`] if the temporary directory hierarchy cannot be created.
     pub fn create_temp_shadow_root() -> Result<PathBuf, AppError> {
         let system_temp_dir = std::env::temp_dir();
-        let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
-        let shadow_path = system_temp_dir.join(format!("komoyasb-dryrun-{}", timestamp));
+        let shadow_path = system_temp_dir.join(format!("komoyasb-dryrun-{}", Uuid::new_v4()));
 
-        fs::create_dir_all(&shadow_path).map_err(|e| {
+        fs::create_dir(&shadow_path).map_err(|e| {
             AppError::io(format!(
                 "Failed to create shadow root at {}: {}",
                 shadow_path.display(),
@@ -74,6 +119,13 @@ impl SandboxContext {
         })?;
 
         Ok(shadow_path)
+    }
+
+    /// Creates an isolated temporary shadow sandbox root wrapped in a [`TempShadowGuard`]
+    /// that automatically cleans up the directory on drop unless kept.
+    pub fn create_temp_shadow_guard() -> Result<TempShadowGuard, AppError> {
+        let path = Self::create_temp_shadow_root()?;
+        Ok(TempShadowGuard { path, keep: false })
     }
 
     /// Locates the generated `ledger.json` within a given shadow root or explicit ledger path.
@@ -133,33 +185,56 @@ impl SandboxContext {
         }
 
         let sandbox_root = match &self.sandbox_path {
-            Some(root) => root,
+            Some(root) => strip_unc_prefix(root),
             None => return original_path.to_path_buf(),
         };
 
-        // If path is already inside sandbox, return as is
-        if original_path.starts_with(sandbox_root) {
-            return original_path.to_path_buf();
+        let clean_original = strip_unc_prefix(original_path);
+
+        // Reject/sanitize any parent-directory traversal BEFORE checking starts_with(sandbox_root)
+        // so paths like `C:\sandbox\..\Windows\System32` cannot pass through untouched.
+        let has_parent_dir = clean_original
+            .components()
+            .any(|c| matches!(c, Component::ParentDir));
+        if has_parent_dir {
+            let safe_components: PathBuf = clean_original
+                .components()
+                .filter_map(|component| match component {
+                    Component::Normal(normal_segment) => Some(normal_segment),
+                    _ => None,
+                })
+                .collect();
+            return sandbox_root.join(safe_components);
+        }
+
+        // If path is already inside sandbox (case-insensitive, directory-boundary aware), return as is
+        if strip_prefix_case_insensitive(&clean_original, &sandbox_root).is_some() {
+            return clean_original;
         }
 
         // Check if inside repo live_working_dir
-        if let Ok(relative_repo_path) = original_path.strip_prefix(&self.live_working_dir) {
+        let clean_live_dir = strip_unc_prefix(&self.live_working_dir);
+        if let Some(relative_repo_path) =
+            strip_prefix_case_insensitive(&clean_original, &clean_live_dir)
+        {
             return sandbox_root.join("repo").join(relative_repo_path);
         }
 
         // Check if inside user profile
         if let Ok(user_home) = std::env::var("USERPROFILE") {
-            let home_path = PathBuf::from(user_home);
-            if let Ok(relative_home_path) = original_path.strip_prefix(&home_path) {
+            let clean_home = strip_unc_prefix(Path::new(&user_home));
+            if let Some(relative_home_path) =
+                strip_prefix_case_insensitive(&clean_original, &clean_home)
+            {
                 return sandbox_root.join("userprofile").join(relative_home_path);
             }
         }
 
         // Fallback: strip root / prefix and append normal path components to sandbox root
-        let path_components: PathBuf = original_path
+        let path_components: PathBuf = clean_original
             .components()
             .filter_map(|component| match component {
-                std::path::Component::Normal(normal_segment) => Some(normal_segment),
+                Component::Normal(normal_segment) => Some(normal_segment),
                 _ => None,
             })
             .collect();
@@ -294,6 +369,76 @@ mod tests {
 
         // Clean up created directory
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn test_remap_path_parent_dir_inside_sandbox_sanitized() {
+        let sandbox_root = PathBuf::from(r"C:\sandbox");
+        let context = SandboxContext {
+            is_sandboxed: true,
+            sandbox_path: Some(sandbox_root.clone()),
+            live_working_dir: PathBuf::from(r"C:\repo"),
+        };
+
+        let escape_attempt = PathBuf::from(r"C:\sandbox\..\Windows\System32\cmd.exe");
+        let remapped = context.remap_path(&escape_attempt);
+        assert!(!remapped.to_string_lossy().contains(".."));
+        assert!(remapped.starts_with(&sandbox_root));
+    }
+
+    #[test]
+    fn test_remap_path_sibling_prefix_not_passed_through() {
+        let sandbox_root = PathBuf::from(r"C:\sandbox");
+        let context = SandboxContext {
+            is_sandboxed: true,
+            sandbox_path: Some(sandbox_root.clone()),
+            live_working_dir: PathBuf::from(r"C:\repo"),
+        };
+
+        let sibling = PathBuf::from(r"C:\sandbox_evil\secret.txt");
+        let remapped = context.remap_path(&sibling);
+        assert_ne!(remapped, sibling);
+        assert!(remapped.starts_with(&sandbox_root));
+    }
+
+    #[test]
+    fn test_remap_path_verbatim_unc_prefix_stripped() {
+        let repo_root = PathBuf::from(r"\\?\C:\my_repo");
+        let sandbox_root = PathBuf::from(r"\\?\C:\sandbox_dir");
+        let context = SandboxContext {
+            is_sandboxed: true,
+            sandbox_path: Some(sandbox_root),
+            live_working_dir: repo_root,
+        };
+
+        let repo_file = PathBuf::from(r"\\?\C:\my_repo\themes\tokyo.json");
+        let remapped = context.remap_path(&repo_file);
+        assert_eq!(
+            remapped,
+            PathBuf::from(r"C:\sandbox_dir")
+                .join("repo")
+                .join("themes")
+                .join("tokyo.json")
+        );
+    }
+
+    #[test]
+    fn test_temp_shadow_guard_drops_directory_and_keep_preserves() {
+        let dropped_path = {
+            let guard = SandboxContext::create_temp_shadow_guard().unwrap();
+            let p = guard.path().to_path_buf();
+            assert!(p.exists());
+            assert!(p.is_dir());
+            p
+        };
+        assert!(!dropped_path.exists());
+
+        let kept_path = {
+            let guard = SandboxContext::create_temp_shadow_guard().unwrap();
+            guard.keep()
+        };
+        assert!(kept_path.exists());
+        let _ = fs::remove_dir_all(&kept_path);
     }
 
     #[test]
