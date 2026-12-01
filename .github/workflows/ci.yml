@@ -100,7 +100,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cargo Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/
@@ -134,7 +134,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cargo Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/
