@@ -19,7 +19,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Pester 5.5+
         shell: pwsh
@@ -39,6 +39,7 @@ jobs:
       - name: Run PowerShell Pester Test Suite
         shell: pwsh
         run: |
+          Import-Module Pester -MinimumVersion 5.5.0 -Force
           $config = [PesterConfiguration]::Default
           $config.Run.Path = './tests/powershell'
           $config.Run.PassThru = $true
@@ -57,15 +58,15 @@ jobs:
         working-directory: ui
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 9
+          version: 12
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 20
           cache: 'pnpm'
@@ -73,6 +74,9 @@ jobs:
 
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: ESLint Static Linting
+        run: pnpm run lint
 
       - name: TypeScript Compilation & Vite Build
         run: pnpm run build
@@ -88,7 +92,7 @@ jobs:
         working-directory: ui/src-tauri
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -96,7 +100,7 @@ jobs:
           components: clippy, rustfmt
 
       - name: Cargo Cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/bin/
@@ -117,6 +121,40 @@ jobs:
       - name: Cargo Backend Tests
         run: cargo test --all-features
 
+  rust-runner-quality:
+    name: Rust Runner Quality Gates (komoyasb-run)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cargo Cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-runner-${{ hashFiles('runner/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-runner-
+
+      - name: Rustfmt Check
+        run: cargo fmt --manifest-path runner/Cargo.toml --all -- --check
+
+      - name: Clippy Static Linting
+        run: cargo clippy --manifest-path runner/Cargo.toml --all-targets --all-features -- -D warnings
+
+      - name: Cargo Runner Tests
+        run: cargo test --manifest-path runner/Cargo.toml --all-features
+
   dry-run-matrix:
     name: Full Dry-Run Matrix (${{ matrix.mode }})
     runs-on: windows-latest
@@ -126,9 +164,26 @@ jobs:
         mode: [ standard, no-admin ]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run Full Dry-Run Harness (${{ matrix.mode }})
         shell: powershell
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-FullDryRun.ps1
+          $dryRunArgs = @()
+          if ("${{ matrix.mode }}" -eq "no-admin") {
+            $dryRunArgs += "-NoAdmin"
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-FullDryRun.ps1 @dryRunArgs
+
+  sandbox-isolation-gate:
+    name: Sandbox Isolation & Zero Host Mutation Gate
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run Sandbox Isolation & Zero-Mutation Gate
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-SandboxIsolation.ps1
+

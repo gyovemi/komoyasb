@@ -18,8 +18,10 @@ export interface ValidationResult {
  *
  * Theme names must:
  * - Be non-empty and between 1 and 64 characters.
- * - Contain only alphanumeric characters, underscores, hyphens, and spaces (`[a-zA-Z0-9_ -]`).
- * - Contain zero directory separators (`/`, `\`) or traversal tokens (`..`).
+ * - Contain only alphanumeric characters, underscores, spaces, hyphens, and dots (`[a-zA-Z0-9_ .-]`).
+ * - Not start with `-` or `.`.
+ * - Not end with `.`.
+ * - Not contain `..`, `/`, `\`, or null bytes.
  *
  * @param name - Candidate theme preset name.
  * @returns ValidationResult with boolean flag and descriptive error message if invalid.
@@ -38,15 +40,23 @@ export function validateThemeName(name: string): ValidationResult {
     return { valid: false, error: 'Theme name must not exceed 64 characters.' };
   }
 
-  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
-    return { valid: false, error: 'Theme name must not contain path traversal tokens or slashes.' };
+  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('\0')) {
+    return { valid: false, error: 'Theme name must not contain path traversal tokens, slashes, or null bytes.' };
   }
 
-  const alphanumericRegex = /^[a-zA-Z0-9_ -]+$/;
-  if (!alphanumericRegex.test(trimmed)) {
+  if (trimmed.startsWith('-') || trimmed.startsWith('.')) {
+    return { valid: false, error: 'Theme name must not start with \'-\' or \'.\'.' };
+  }
+
+  if (trimmed.endsWith('.')) {
+    return { valid: false, error: 'Theme name must not end with \'.\'.' };
+  }
+
+  const allowedRegex = /^[a-zA-Z0-9_ .-]+$/;
+  if (!allowedRegex.test(trimmed)) {
     return {
       valid: false,
-      error: 'Theme name must contain only alphanumeric characters, spaces, hyphens, and underscores.',
+      error: 'Theme name must contain only alphanumeric characters, spaces, hyphens, underscores, and dots.',
     };
   }
 
@@ -79,9 +89,9 @@ export function validatePath(path: string): ValidationResult {
     return { valid: false, error: 'Path contains illegal traversal sequence (..).' };
   }
 
-  // Check for null bytes or control characters
+  // Check for null bytes or control characters (including DEL \x7f)
   // eslint-disable-next-line no-control-regex
-  if (/[\x00-\x1f]/.test(trimmed)) {
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
     return { valid: false, error: 'Path contains invalid control characters.' };
   }
 
@@ -99,6 +109,54 @@ export function validatePath(path: string): ValidationResult {
     if (trimmed.indexOf(':', colonIndex + 1) !== -1) {
       return { valid: false, error: 'Multiple colon characters are not permitted in a path.' };
     }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Validates a configuration backup snapshot timestamp identifier.
+ *
+ * Snapshot timestamps must:
+ * - Be non-empty and between 1 and 64 characters.
+ * - Contain only alphanumeric characters, underscores, and hyphens (`[a-zA-Z0-9_-]`).
+ * - Contain zero directory separators (`/`, `\`), traversal tokens (`..`), or null bytes (`\0`).
+ *
+ * @param timestamp - Candidate snapshot timestamp identifier.
+ * @returns ValidationResult with boolean flag and descriptive error message if invalid.
+ */
+export function validateSnapshotTimestamp(timestamp: string): ValidationResult {
+  if (!timestamp || typeof timestamp !== 'string') {
+    return { valid: false, error: 'Snapshot timestamp must not be empty.' };
+  }
+
+  const trimmed = timestamp.trim();
+  if (trimmed.length === 0) {
+    return { valid: false, error: 'Snapshot timestamp must not be empty or whitespace.' };
+  }
+
+  if (trimmed.length > 64) {
+    return { valid: false, error: 'Snapshot timestamp must not exceed 64 characters.' };
+  }
+
+  if (
+    trimmed.includes('..') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('\0')
+  ) {
+    return {
+      valid: false,
+      error: 'Snapshot timestamp must not contain path traversal tokens, slashes, or null bytes.',
+    };
+  }
+
+  const alphanumericRegex = /^[a-zA-Z0-9_-]+$/;
+  if (!alphanumericRegex.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'Snapshot timestamp must contain only alphanumeric characters, underscores, and hyphens.',
+    };
   }
 
   return { valid: true };
@@ -137,3 +195,132 @@ export function assertValidPath(path: string): void {
     throw error;
   }
 }
+
+/**
+ * Asserts that a backup snapshot timestamp is valid, throwing an AppError if validation fails.
+ *
+ * @param timestamp - Candidate snapshot timestamp identifier.
+ * @throws {AppError} If validation fails.
+ */
+export function assertValidSnapshotTimestamp(timestamp: string): void {
+  const result = validateSnapshotTimestamp(timestamp);
+  if (!result.valid) {
+    const error: AppError = {
+      code: 'VALIDATION_FAILED',
+      message: result.error || 'Invalid snapshot timestamp.',
+    };
+    throw error;
+  }
+}
+
+// ==========================================
+// Hotkey Binding Validation
+// ==========================================
+
+/**
+ * Validates a single hotkey binding's key and command fields against injection characters.
+ */
+export function validateHotkeyBinding(binding: { key: string; command: string }): ValidationResult {
+  const injectionPattern = /[\r\n\0]/;
+  if (injectionPattern.test(binding.key)) {
+    return { valid: false, error: 'Hotkey key field contains invalid line-break or null characters.' };
+  }
+  if (injectionPattern.test(binding.command)) {
+    return { valid: false, error: 'Hotkey command field contains invalid line-break or null characters.' };
+  }
+  return { valid: true };
+}
+
+/**
+ * Asserts that all hotkey bindings are free of injection characters.
+ * @throws {AppError} If any binding is invalid.
+ */
+export function assertValidHotkeyBindings(bindings: Array<{ key: string; command: string }>): void {
+  for (const binding of bindings) {
+    const result = validateHotkeyBinding(binding);
+    if (!result.valid) {
+      const error: AppError = {
+        code: 'VALIDATION_FAILED',
+        message: result.error || 'Invalid hotkey binding.',
+      };
+      throw error;
+    }
+  }
+}
+
+// ==========================================
+// Service / Mod / Profile / EarTrumpet Allowlists
+// ==========================================
+
+const ALLOWED_SERVICES = ['komorebi', 'whkd', 'yasb', 'watchdog', 'all'] as const;
+type AllowedService = typeof ALLOWED_SERVICES[number];
+
+/**
+ * Asserts that a service name is in the allowed list.
+ * @throws {AppError} If name is not allowed.
+ */
+export function assertValidServiceName(name: string): void {
+  if (!(ALLOWED_SERVICES as readonly string[]).includes(name)) {
+    const error: AppError = {
+      code: 'VALIDATION_FAILED',
+      message: `Service name '${name}' is not in the allowed list (${ALLOWED_SERVICES.join(', ')}).`,
+    };
+    throw error;
+  }
+}
+
+/** Type guard / export for consumers. */
+export type { AllowedService };
+
+const ALLOWED_WINDHAWK_MOD_IDS = [
+  'taskbar-autohide',
+  'dwm-mica-effects',
+  'notification-styling',
+] as const;
+
+/**
+ * Asserts that a Windhawk mod ID is in the allowed list.
+ * @throws {AppError} If id is not allowed.
+ */
+export function assertValidWindhawkModId(modId: string): void {
+  if (!(ALLOWED_WINDHAWK_MOD_IDS as readonly string[]).includes(modId)) {
+    const error: AppError = {
+      code: 'VALIDATION_FAILED',
+      message: `Windhawk mod ID '${modId}' is not in the allowed list.`,
+    };
+    throw error;
+  }
+}
+
+const ALLOWED_PROFILE_TIERS = ['power-saver', 'balanced', 'performance', 'ultra-low'] as const;
+
+/**
+ * Asserts that a performance profile tier is valid.
+ * @throws {AppError} If tier is not allowed.
+ */
+export function assertValidProfileTier(tier: string): void {
+  if (!(ALLOWED_PROFILE_TIERS as readonly string[]).includes(tier)) {
+    const error: AppError = {
+      code: 'VALIDATION_FAILED',
+      message: `Profile tier '${tier}' is not in the allowed list (${ALLOWED_PROFILE_TIERS.join(', ')}).`,
+    };
+    throw error;
+  }
+}
+
+const ALLOWED_EARTRUMPET_THEMES = ['System', 'Dark', 'Light'] as const;
+
+/**
+ * Asserts that an EarTrumpet theme value is valid.
+ * @throws {AppError} If theme is not allowed.
+ */
+export function assertValidEarTrumpetTheme(theme: string): void {
+  if (!(ALLOWED_EARTRUMPET_THEMES as readonly string[]).includes(theme)) {
+    const error: AppError = {
+      code: 'VALIDATION_FAILED',
+      message: `EarTrumpet theme '${theme}' is not in the allowed list (${ALLOWED_EARTRUMPET_THEMES.join(', ')}).`,
+    };
+    throw error;
+  }
+}
+

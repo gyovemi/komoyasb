@@ -3,11 +3,11 @@
 //! Manages repository root resolution, thread-safe system telemetry primitives,
 //! and sandbox path remapping across development and production environments.
 
+use crate::utils::sandbox::SandboxContext;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use sysinfo::System;
 use tauri::Manager;
-use crate::utils::sandbox::SandboxContext;
 
 /// Centralized thread-safe application state managed by the Tauri runtime.
 pub struct AppState {
@@ -34,9 +34,13 @@ impl AppState {
     /// # Returns
     ///
     /// Initialized [`AppState`] with configured sandbox context and system metrics sampler.
-    pub fn new_with_app_handle<R: tauri::Runtime>(app_handle: Option<&tauri::AppHandle<R>>) -> Self {
+    pub fn new_with_app_handle<R: tauri::Runtime>(
+        app_handle: Option<&tauri::AppHandle<R>>,
+    ) -> Self {
         // Priority 1: Check UI_SANDBOX_DIR environment override
-        let sandbox_env = std::env::var("UI_SANDBOX_DIR").ok().filter(|s| !s.trim().is_empty());
+        let sandbox_env = std::env::var("UI_SANDBOX_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         let initial_root = if let Some(ref sandbox_dir) = sandbox_env {
             let sandbox_path = PathBuf::from(sandbox_dir);
             if sandbox_path.join("repo").exists() {
@@ -49,9 +53,15 @@ impl AppState {
             let mut resolved_resource = None;
             if let Some(app) = app_handle {
                 if let Ok(resource_dir) = app.path().resource_dir() {
-                    if resource_dir.join("themes").exists() && resource_dir.join("configs").exists() {
+                    if resource_dir.join("themes").exists() && resource_dir.join("configs").exists()
+                    {
                         resolved_resource = Some(resource_dir);
-                    } else if resource_dir.join("_up_").join("_up_").join("themes").exists() {
+                    } else if resource_dir
+                        .join("_up_")
+                        .join("_up_")
+                        .join("themes")
+                        .exists()
+                    {
                         // Tauri bundle resource layout fallback
                         resolved_resource = Some(resource_dir.join("_up_").join("_up_"));
                     }
@@ -152,11 +162,17 @@ impl AppState {
     }
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::tempdir;
     use std::fs;
+    use tempfile::tempdir;
 
     #[test]
     fn test_app_state_new() {

@@ -187,6 +187,29 @@ function Initialize-ShadowContext {
     return $shadowContext
 }
 
+function Test-NormalizedPrefixMatch {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FullPath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$PrefixRoot
+    )
+
+    if ([string]::IsNullOrWhiteSpace($FullPath) -or [string]::IsNullOrWhiteSpace($PrefixRoot)) {
+        return $false
+    }
+
+    $sep = [System.IO.Path]::DirectorySeparatorChar.ToString()
+    $normPath = [System.IO.Path]::GetFullPath($FullPath).TrimEnd([char[]]@('\', '/'))
+    $normRoot = [System.IO.Path]::GetFullPath($PrefixRoot).TrimEnd([char[]]@('\', '/'))
+    if ($normPath.Equals($normRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $true
+    }
+    return $normPath.StartsWith(($normRoot + $sep), [System.StringComparison]::OrdinalIgnoreCase)
+}
+
 function Resolve-TargetPath {
     <#
     .SYNOPSIS
@@ -218,7 +241,7 @@ function Resolve-TargetPath {
     $shadowRoot = $activeContext.ShadowRoot
     $normalizedPath = [System.IO.Path]::GetFullPath($Path)
 
-    if ($normalizedPath.StartsWith($shadowRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    if (Test-NormalizedPrefixMatch -FullPath $normalizedPath -PrefixRoot $shadowRoot) {
         return $normalizedPath
     }
 
@@ -238,9 +261,10 @@ function Resolve-TargetPath {
 
     $resolvedVirtual = $null
     foreach ($entry in $pathPrefixMap) {
-        if ($entry.Live -and $normalizedPath.StartsWith($entry.Live, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $sub = $normalizedPath.Substring($entry.Live.Length).TrimStart('\', '/')
-            $resolvedVirtual = Join-Path $entry.Target $sub
+        if ($entry.Live -and (Test-NormalizedPrefixMatch -FullPath $normalizedPath -PrefixRoot $entry.Live)) {
+            $trimmedLive = $entry.Live.TrimEnd([char[]]@('\', '/'))
+            $sub = $normalizedPath.Substring($trimmedLive.Length).TrimStart('\', '/')
+            $resolvedVirtual = if ($sub) { Join-Path $entry.Target $sub } else { $entry.Target }
             break
         }
     }
@@ -261,7 +285,7 @@ function Resolve-TargetPath {
     }
 
     if ($Mode -eq "Write" -and $activeContext.EnforceZeroMutation) {
-        if (-not $resolvedVirtual.StartsWith($shadowRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (-not (Test-NormalizedPrefixMatch -FullPath $resolvedVirtual -PrefixRoot $shadowRoot)) {
             throw [System.Security.SecurityException]::new("Shadow Jail Violation: Target path '$resolvedVirtual' escapes ShadowRoot '$shadowRoot'.")
         }
     }

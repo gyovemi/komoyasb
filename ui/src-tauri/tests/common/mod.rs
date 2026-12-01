@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use sysinfo::System;
 use tempfile::{tempdir, TempDir};
@@ -7,7 +7,7 @@ use tempfile::{tempdir, TempDir};
 use komoyasb_control_center_lib::state::AppState;
 use komoyasb_control_center_lib::utils::sandbox::SandboxContext;
 
-pub const SAMPLE_THEME_JSON: &str = r#"{
+pub const SAMPLE_THEME_JSON: &str = r##"{
   "name": "Tokyo Night Dark",
   "variant": "dark",
   "colors": {
@@ -48,9 +48,9 @@ pub const SAMPLE_THEME_JSON: &str = r#"{
     "path": "configs/polish/wallpapers/dark.png",
     "style": "Fill"
   }
-}"#;
+}"##;
 
-pub const SAMPLE_LIGHT_THEME_JSON: &str = r#"{
+pub const SAMPLE_LIGHT_THEME_JSON: &str = r##"{
   "name": "Tokyo Night Light",
   "variant": "light",
   "colors": {
@@ -91,9 +91,9 @@ pub const SAMPLE_LIGHT_THEME_JSON: &str = r#"{
     "path": "configs/polish/wallpapers/light.png",
     "style": "Fill"
   }
-}"#;
+}"##;
 
-pub const SAMPLE_KOMOREBI_JSON: &str = r#"{
+pub const SAMPLE_KOMOREBI_JSON: &str = r##"{
   "$schema": "https://raw.githubusercontent.com/LGUG2Z/komorebi/v0.1.33/schema.json",
   "app_specific_configuration_path": "$USERPROFILE/.config/komorebi/applications.yaml",
   "cross_monitor_move_behaviour": "Insert",
@@ -125,9 +125,9 @@ pub const SAMPLE_KOMOREBI_JSON: &str = r#"{
       ]
     }
   ]
-}"#;
+}"##;
 
-pub const SAMPLE_APPLICATIONS_YAML: &str = r#"- name: Flow Launcher
+pub const SAMPLE_APPLICATIONS_YAML: &str = r##"- name: Flow Launcher
   identifier:
     kind: Exe
     id: Flow.Launcher.exe
@@ -139,17 +139,17 @@ pub const SAMPLE_APPLICATIONS_YAML: &str = r#"- name: Flow Launcher
     id: EarTrumpet.exe
     matching_strategy: Equals
   float: true
-"#;
+"##;
 
-pub const SAMPLE_WHKDRC: &str = r#"# Navigation
+pub const SAMPLE_WHKDRC: &str = r##"# Navigation
 alt + h : komorebic focus left
 alt + j : komorebic focus down
 
 # Workspaces
 alt + 1 : komorebic focus-workspace 0
-"#;
+"##;
 
-pub const SAMPLE_YASB_CONFIG_YAML: &str = r#"watch_stylesheet: true
+pub const SAMPLE_YASB_CONFIG_YAML: &str = r##"watch_stylesheet: true
 watch_config: true
 bars:
   main-bar:
@@ -187,18 +187,18 @@ bars:
 widgets:
   clock:
     type: "yasb.clock.ClockWidget"
-"#;
+"##;
 
-pub const SAMPLE_YASB_CSS: &str = r#"* {
+pub const SAMPLE_YASB_CSS: &str = r##"* {
   font-family: "JetBrainsMono Nerd Font";
   font-size: 13px;
 }
 .yasb-bar {
   background-color: rgba(26, 27, 38, 0.88);
 }
-"#;
+"##;
 
-pub const SAMPLE_FLUENTFLYOUT_JSON: &str = r#"{
+pub const SAMPLE_FLUENTFLYOUT_JSON: &str = r##"{
   "General": {
     "RunAtStartup": true,
     "ShowTrayIcon": false,
@@ -260,9 +260,9 @@ pub const SAMPLE_FLUENTFLYOUT_JSON: &str = r#"{
       "ShowScrollLock": false
     }
   }
-}"#;
+}"##;
 
-pub const SAMPLE_FLOW_SETTINGS_JSON: &str = r#"{
+pub const SAMPLE_FLOW_SETTINGS_JSON: &str = r##"{
   "Hotkey": "Alt + Space",
   "Theme": "KomoyasbFluent",
   "Font": "JetBrainsMono Nerd Font",
@@ -272,9 +272,9 @@ pub const SAMPLE_FLOW_SETTINGS_JSON: &str = r#"{
   "BorderRadius": 8,
   "Opacity": 0.92,
   "MaxResultsToShow": 8
-}"#;
+}"##;
 
-pub const SAMPLE_PERFORMANCE_JSON: &str = r#"{
+pub const SAMPLE_PERFORMANCE_JSON: &str = r##"{
   "$schema": "./themes/performance.schema.json",
   "active_profile": "balanced",
   "profiles": {
@@ -334,7 +334,7 @@ pub const SAMPLE_PERFORMANCE_JSON: &str = r#"{
       }
     }
   }
-}"#;
+}"##;
 
 pub fn setup_test_repo() -> TempDir {
     let dir = tempdir().expect("Failed to create tempdir");
@@ -353,7 +353,11 @@ pub fn setup_test_repo() -> TempDir {
     let komorebi_dir = root.join("configs").join("komorebi");
     fs::create_dir_all(&komorebi_dir).unwrap();
     fs::write(komorebi_dir.join("komorebi.json"), SAMPLE_KOMOREBI_JSON).unwrap();
-    fs::write(komorebi_dir.join("applications.yaml"), SAMPLE_APPLICATIONS_YAML).unwrap();
+    fs::write(
+        komorebi_dir.join("applications.yaml"),
+        SAMPLE_APPLICATIONS_YAML,
+    )
+    .unwrap();
     fs::write(komorebi_dir.join("whkdrc"), SAMPLE_WHKDRC).unwrap();
 
     // 3. configs/yasb
@@ -365,12 +369,20 @@ pub fn setup_test_repo() -> TempDir {
     // 4. configs/shell
     let shell_dir = root.join("configs").join("shell");
     fs::create_dir_all(&shell_dir).unwrap();
-    fs::write(shell_dir.join("flow_settings.json"), SAMPLE_FLOW_SETTINGS_JSON).unwrap();
+    fs::write(
+        shell_dir.join("flow_settings.json"),
+        SAMPLE_FLOW_SETTINGS_JSON,
+    )
+    .unwrap();
 
     // 5. configs/polish
     let polish_dir = root.join("configs").join("polish");
     fs::create_dir_all(&polish_dir).unwrap();
-    fs::write(polish_dir.join("fluentflyout_config.json"), SAMPLE_FLUENTFLYOUT_JSON).unwrap();
+    fs::write(
+        polish_dir.join("fluentflyout_config.json"),
+        SAMPLE_FLUENTFLYOUT_JSON,
+    )
+    .unwrap();
     fs::write(
         polish_dir.join("eartrumpet_settings.reg"),
         "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\File-New-Project\\EarTrumpet]\r\n\"HasMigrated\"=dword:00000001\r\n\"UseAccentColor\"=dword:00000001\r\n\"Theme\"=\"System\"\r\n",
@@ -387,11 +399,31 @@ pub fn setup_test_repo() -> TempDir {
     // 8. scripts
     let scripts_dir = root.join("scripts");
     fs::create_dir_all(&scripts_dir).unwrap();
-    fs::write(scripts_dir.join("sync-theme.ps1"), "# sync theme mock script\nexit 0").unwrap();
-    fs::write(scripts_dir.join("Set-PerformanceProfile.ps1"), "# perf mock script\nexit 0").unwrap();
-    fs::write(scripts_dir.join("apply-windhawk-mods.ps1"), "# windhawk mock script\nexit 0").unwrap();
-    fs::write(scripts_dir.join("watchdog.ps1"), "# watchdog mock script\nexit 0").unwrap();
-    fs::write(scripts_dir.join("install.ps1"), "# install mock script\nexit 0").unwrap();
+    fs::write(
+        scripts_dir.join("sync-theme.ps1"),
+        "# sync theme mock script\nexit 0",
+    )
+    .unwrap();
+    fs::write(
+        scripts_dir.join("Set-PerformanceProfile.ps1"),
+        "# perf mock script\nexit 0",
+    )
+    .unwrap();
+    fs::write(
+        scripts_dir.join("apply-windhawk-mods.ps1"),
+        "# windhawk mock script\nexit 0",
+    )
+    .unwrap();
+    fs::write(
+        scripts_dir.join("watchdog.ps1"),
+        "# watchdog mock script\nexit 0",
+    )
+    .unwrap();
+    fs::write(
+        scripts_dir.join("install.ps1"),
+        "# install mock script\nexit 0",
+    )
+    .unwrap();
 
     dir
 }

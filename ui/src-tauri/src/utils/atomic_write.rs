@@ -58,8 +58,13 @@ pub fn atomic_write_file(
 
     // 2. Ensure parent directory hierarchy exists before staging temporary file
     if let Some(parent_dir) = target_path.parent() {
-        fs::create_dir_all(parent_dir)
-            .map_err(|e| AppError::io(format!("Failed to create parent directory {}: {}", parent_dir.display(), e)))?;
+        fs::create_dir_all(parent_dir).map_err(|e| {
+            AppError::io(format!(
+                "Failed to create parent directory {}: {}",
+                parent_dir.display(),
+                e
+            ))
+        })?;
     }
 
     // Generate unique temporary filename on the same filesystem/volume to enable atomic rename
@@ -76,7 +81,11 @@ pub fn atomic_write_file(
     // 3. Write content to temporary file; clean up on write failure
     if let Err(write_err) = fs::write(&temporary_path, content) {
         let _ = fs::remove_file(&temporary_path);
-        return Err(AppError::io(format!("Failed to write temporary file {}: {}", temporary_path.display(), write_err)));
+        return Err(AppError::io(format!(
+            "Failed to write temporary file {}: {}",
+            temporary_path.display(),
+            write_err
+        )));
     }
 
     // 4. Atomic replacement:
@@ -87,10 +96,20 @@ pub fn atomic_write_file(
     {
         use std::os::windows::ffi::OsStrExt;
         use windows::core::PCWSTR;
-        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+        use windows::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
 
-        let wide_temporary: Vec<u16> = temporary_path.as_os_str().encode_wide().chain(Some(0)).collect();
-        let wide_target: Vec<u16> = target_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let wide_temporary: Vec<u16> = temporary_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let wide_target: Vec<u16> = target_path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
 
         // Retry loop with exponential backoff for transient Win32 file locks (ERROR_SHARING_VIOLATION = 32).
         const MAX_RETRIES: u32 = 6;
@@ -118,8 +137,10 @@ pub fn atomic_write_file(
                     // ERROR_SHARING_VIOLATION = 32 (0x20), ERROR_LOCK_VIOLATION = 33 (0x21)
                     let is_sharing_violation = (raw_code & 0xFFFF) == 32
                         || (raw_code & 0xFFFF) == 33
-                        || move_err.code() == windows::Win32::Foundation::ERROR_SHARING_VIOLATION.to_hresult()
-                        || move_err.code() == windows::Win32::Foundation::ERROR_LOCK_VIOLATION.to_hresult();
+                        || move_err.code()
+                            == windows::Win32::Foundation::ERROR_SHARING_VIOLATION.to_hresult()
+                        || move_err.code()
+                            == windows::Win32::Foundation::ERROR_LOCK_VIOLATION.to_hresult();
 
                     if is_sharing_violation && attempt < MAX_RETRIES {
                         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
@@ -196,9 +217,13 @@ mod tests {
         let target_file = test_dir.path().join("config.json");
         let content_payload = "{\"hello\": \"world\"}";
 
-        let write_result = atomic_write_file(&target_file, content_payload, Some(ConfigFormat::Json));
+        let write_result =
+            atomic_write_file(&target_file, content_payload, Some(ConfigFormat::Json));
         assert!(write_result.is_ok());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), content_payload);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            content_payload
+        );
     }
 
     #[test]
@@ -208,9 +233,13 @@ mod tests {
         std::fs::write(&target_file, "{\"original\": 1}").unwrap();
 
         let invalid_content = "{\"hello\": invalid}";
-        let write_result = atomic_write_file(&target_file, invalid_content, Some(ConfigFormat::Json));
+        let write_result =
+            atomic_write_file(&target_file, invalid_content, Some(ConfigFormat::Json));
         assert!(write_result.is_err());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), "{\"original\": 1}");
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            "{\"original\": 1}"
+        );
     }
 
     #[test]
@@ -261,16 +290,21 @@ mod tests {
         let invalid_yaml = "key: [unclosed list";
         let write_result = atomic_write_file(&target_file, invalid_yaml, Some(ConfigFormat::Yaml));
         assert!(write_result.is_err());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), original_yaml);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            original_yaml
+        );
     }
 
     #[test]
     fn test_atomic_write_valid_whkdrc() {
         let test_dir = tempdir().unwrap();
         let target_file = test_dir.path().join("whkdrc");
-        let valid_whkdrc = "# Bindings\nalt + h : komorebic focus left\nalt + j : komorebic focus down\n";
+        let valid_whkdrc =
+            "# Bindings\nalt + h : komorebic focus left\nalt + j : komorebic focus down\n";
 
-        let write_result = atomic_write_file(&target_file, valid_whkdrc, Some(ConfigFormat::Whkdrc));
+        let write_result =
+            atomic_write_file(&target_file, valid_whkdrc, Some(ConfigFormat::Whkdrc));
         assert!(write_result.is_ok());
         assert_eq!(std::fs::read_to_string(&target_file).unwrap(), valid_whkdrc);
     }
@@ -283,9 +317,13 @@ mod tests {
         std::fs::write(&target_file, original_whkdrc).unwrap();
 
         let invalid_whkdrc = "alt + k komorebic focus up without colon";
-        let write_result = atomic_write_file(&target_file, invalid_whkdrc, Some(ConfigFormat::Whkdrc));
+        let write_result =
+            atomic_write_file(&target_file, invalid_whkdrc, Some(ConfigFormat::Whkdrc));
         assert!(write_result.is_err());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), original_whkdrc);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            original_whkdrc
+        );
     }
 
     #[test]
@@ -296,7 +334,10 @@ mod tests {
 
         let write_result = atomic_write_file(&target_file, arbitrary_content, None);
         assert!(write_result.is_ok());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), arbitrary_content);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            arbitrary_content
+        );
     }
 
     #[test]
@@ -307,17 +348,29 @@ mod tests {
         let updated_payload = "{\"version\": 2, \"updated\": true}";
 
         atomic_write_file(&target_file, initial_payload, Some(ConfigFormat::Json)).unwrap();
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), initial_payload);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            initial_payload
+        );
 
-        let overwrite_result = atomic_write_file(&target_file, updated_payload, Some(ConfigFormat::Json));
+        let overwrite_result =
+            atomic_write_file(&target_file, updated_payload, Some(ConfigFormat::Json));
         assert!(overwrite_result.is_ok());
-        assert_eq!(std::fs::read_to_string(&target_file).unwrap(), updated_payload);
+        assert_eq!(
+            std::fs::read_to_string(&target_file).unwrap(),
+            updated_payload
+        );
     }
 
     #[test]
     fn test_atomic_write_parent_dir_auto_creation() {
         let test_dir = tempdir().unwrap();
-        let deep_nested_file = test_dir.path().join("nested").join("sub").join("folder").join("data.json");
+        let deep_nested_file = test_dir
+            .path()
+            .join("nested")
+            .join("sub")
+            .join("folder")
+            .join("data.json");
         let payload = "{\"nested\": true}";
 
         assert!(!deep_nested_file.parent().unwrap().exists());
@@ -332,7 +385,10 @@ mod tests {
         let mut uuid_set = std::collections::HashSet::new();
         for _ in 0..100 {
             let id = Uuid::new_v4();
-            assert!(uuid_set.insert(id), "UUID collision detected in atomic temporary naming");
+            assert!(
+                uuid_set.insert(id),
+                "UUID collision detected in atomic temporary naming"
+            );
         }
         assert_eq!(uuid_set.len(), 100);
     }
@@ -355,7 +411,10 @@ mod tests {
             .flatten()
             .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
             .collect();
-        assert!(leftover_tmp_files.is_empty(), "Temporary files were not cleaned up on failure");
+        assert!(
+            leftover_tmp_files.is_empty(),
+            "Temporary files were not cleaned up on failure"
+        );
     }
 
     #[test]
@@ -368,10 +427,14 @@ mod tests {
 
         let read_back = read_file_string(&bom_file).expect("read_file_string should succeed");
         assert!(!read_back.starts_with('\u{feff}'), "BOM must be stripped");
-        assert!(read_back.starts_with('{'), "Content should start directly with JSON object");
+        assert!(
+            read_back.starts_with('{'),
+            "Content should start directly with JSON object"
+        );
 
         // Verify serde_json parses it without error (previously failed at line 1 col 1)
-        let parsed: serde_json::Value = serde_json::from_str(&read_back).expect("JSON parsing must succeed");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&read_back).expect("JSON parsing must succeed");
         assert_eq!(parsed["bom_stripped"], true);
         assert_eq!(parsed["value"], 42);
     }

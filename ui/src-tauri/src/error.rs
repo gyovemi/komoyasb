@@ -175,7 +175,10 @@ mod tests {
     fn test_error_constructors() {
         let err_v = AppError::validation("invalid field value");
         match err_v {
-            AppError::ValidationFailed { ref message, ref details } => {
+            AppError::ValidationFailed {
+                ref message,
+                ref details,
+            } => {
                 assert_eq!(message, "invalid field value");
                 assert!(details.is_none());
             }
@@ -184,7 +187,10 @@ mod tests {
 
         let err_io = AppError::io("disk read error");
         match err_io {
-            AppError::IoError { ref message, ref details } => {
+            AppError::IoError {
+                ref message,
+                ref details,
+            } => {
                 assert_eq!(message, "disk read error");
                 assert!(details.is_none());
             }
@@ -193,7 +199,10 @@ mod tests {
 
         let err_proc = AppError::process("command failed with code 1");
         match err_proc {
-            AppError::ProcessError { ref message, ref details } => {
+            AppError::ProcessError {
+                ref message,
+                ref details,
+            } => {
                 assert_eq!(message, "command failed with code 1");
                 assert!(details.is_none());
             }
@@ -202,7 +211,10 @@ mod tests {
 
         let err_sand = AppError::sandbox("cannot access host system");
         match err_sand {
-            AppError::SandboxViolation { ref message, ref details } => {
+            AppError::SandboxViolation {
+                ref message,
+                ref details,
+            } => {
                 assert_eq!(message, "cannot access host system");
                 assert!(details.is_none());
             }
@@ -211,7 +223,10 @@ mod tests {
 
         let err_parse = AppError::parse("unexpected EOF on line 12");
         match err_parse {
-            AppError::ParseError { ref message, ref details } => {
+            AppError::ParseError {
+                ref message,
+                ref details,
+            } => {
                 assert_eq!(message, "unexpected EOF on line 12");
                 assert!(details.is_none());
             }
@@ -221,10 +236,19 @@ mod tests {
 
     #[test]
     fn test_error_display_formatting() {
-        assert_eq!(format!("{}", AppError::validation("foo")), "Validation failed: foo");
+        assert_eq!(
+            format!("{}", AppError::validation("foo")),
+            "Validation failed: foo"
+        );
         assert_eq!(format!("{}", AppError::io("bar")), "IO error: bar");
-        assert_eq!(format!("{}", AppError::process("baz")), "Process error: baz");
-        assert_eq!(format!("{}", AppError::sandbox("qux")), "Sandbox violation: qux");
+        assert_eq!(
+            format!("{}", AppError::process("baz")),
+            "Process error: baz"
+        );
+        assert_eq!(
+            format!("{}", AppError::sandbox("qux")),
+            "Sandbox violation: qux"
+        );
         assert_eq!(format!("{}", AppError::parse("quux")), "Parse error: quux");
     }
 

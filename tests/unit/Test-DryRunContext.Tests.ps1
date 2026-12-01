@@ -112,6 +112,26 @@ Describe "DryRunContext Module Unit Tests" {
             $resolvedRead | Should Be $virtualWorkspaceDoc
             (Get-Content -LiteralPath $resolvedRead -Raw) | Should Be "VIRTUAL_CONTENT"
         }
+
+        It "Does not match sibling directories sharing WorkspaceRoot or ShadowRoot prefixes" {
+            $tempShadow = Join-Path ([System.IO.Path]::GetTempPath()) "komoyasb-sibling-test"
+            $ctx = Initialize-ShadowContext -ShadowRoot $tempShadow -WorkspaceRoot $repoRoot -KeepSandbox
+
+            $siblingWorkspaceFile = "$($ctx.WorkspaceRoot)-sibling\file.txt"
+            $resolvedWorkspaceSibling = Resolve-TargetPath -Path $siblingWorkspaceFile -Mode "Write"
+            $resolvedWorkspaceSibling.StartsWith($ctx.Directories.Workspace, [System.StringComparison]::OrdinalIgnoreCase) | Should Be $false
+
+            $envUser = [System.Environment]::GetEnvironmentVariable("USERPROFILE")
+            $userBase = if ($envUser) { $envUser } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::UserProfile) }
+            $siblingUserFile = "$userBase-sibling\file.txt"
+            $resolvedUserSibling = Resolve-TargetPath -Path $siblingUserFile -Mode "Write"
+            $resolvedUserSibling.StartsWith($ctx.Directories.UserProfile, [System.StringComparison]::OrdinalIgnoreCase) | Should Be $false
+            $resolvedUserSibling.StartsWith($ctx.Directories.Fs, [System.StringComparison]::OrdinalIgnoreCase) | Should Be $true
+
+            $siblingShadowFile = "$($ctx.ShadowRoot)-evil\file.txt"
+            $resolvedShadowSibling = Resolve-TargetPath -Path $siblingShadowFile -Mode "Write"
+            $resolvedShadowSibling.StartsWith($ctx.ShadowRoot + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase) | Should Be $true
+        }
     }
 
     Context "Invoke-SystemAction and Export-ShadowLedger" {

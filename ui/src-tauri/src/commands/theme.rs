@@ -3,15 +3,17 @@
 //! Handles unified theme payloads across Komorebi tiling borders, YASB CSS variables,
 //! and Windows backdrop styling with atomic persistence and validation.
 
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use tauri::State;
-use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::state::AppState;
 use crate::utils::atomic_write::{atomic_write_file, read_file_string};
-use crate::utils::validator::{get_default_allowed_roots, validate_safe_name, validate_safe_path, ConfigFormat};
+use crate::utils::validator::{
+    get_default_allowed_roots, validate_safe_name, validate_safe_path, ConfigFormat,
+};
 
 /// Color palette definition for unified desktop themes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,22 +161,30 @@ pub async fn get_themes(state: State<'_, AppState>) -> Result<Vec<ThemeSummary>,
     let themes_dir = get_themes_dir(&state);
     let mut theme_summaries = Vec::new();
 
-    let active_theme_name = get_active_theme_name(state.clone()).await.unwrap_or_default();
+    let active_theme_name = get_active_theme_name(state.clone())
+        .await
+        .unwrap_or_default();
 
     if themes_dir.exists() {
         if let Ok(dir_entries) = fs::read_dir(&themes_dir) {
             for entry in dir_entries.flatten() {
                 let file_path = entry.path();
                 if file_path.extension().and_then(|ext| ext.to_str()) == Some("json")
-                    && file_path.file_name().and_then(|name| name.to_str()) != Some("theme.schema.json")
+                    && file_path.file_name().and_then(|name| name.to_str())
+                        != Some("theme.schema.json")
                 {
                     if let Ok(file_content) = read_file_string(&file_path) {
                         if let Ok(theme) = serde_json::from_str::<UnifiedTheme>(&file_content) {
-                            let is_theme_active = theme.name.trim().eq_ignore_ascii_case(active_theme_name.trim())
+                            let is_theme_active = theme
+                                .name
+                                .trim()
+                                .eq_ignore_ascii_case(active_theme_name.trim())
                                 || file_path
                                     .file_stem()
                                     .and_then(|stem| stem.to_str())
-                                    .map(|stem_str| stem_str.eq_ignore_ascii_case(active_theme_name.trim()))
+                                    .map(|stem_str| {
+                                        stem_str.eq_ignore_ascii_case(active_theme_name.trim())
+                                    })
                                     .unwrap_or(false);
 
                             theme_summaries.push(ThemeSummary {
@@ -217,11 +227,9 @@ pub fn normalize_slug(name: &str) -> String {
         if c.is_alphanumeric() {
             slug.push(c.to_ascii_lowercase());
             prev_dash = false;
-        } else if c == ' ' || c == '-' || c == '_' {
-            if !prev_dash && !slug.is_empty() {
-                slug.push('-');
-                prev_dash = true;
-            }
+        } else if (c == ' ' || c == '-' || c == '_') && !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
         }
     }
     while slug.ends_with('-') {
@@ -251,7 +259,10 @@ pub fn normalize_slug(name: &str) -> String {
 /// Returns [`AppError::IoError`] if the theme cannot be located.
 /// Returns [`AppError::ParseError`] if JSON deserialization fails.
 #[tauri::command]
-pub async fn load_theme(state: State<'_, AppState>, name: String) -> Result<UnifiedTheme, AppError> {
+pub async fn load_theme(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<UnifiedTheme, AppError> {
     validate_safe_name(&name)?;
     let themes_dir = get_themes_dir(&state);
     let allowed = get_default_allowed_roots(&state.repo_root);
@@ -279,10 +290,15 @@ pub async fn load_theme(state: State<'_, AppState>, name: String) -> Result<Unif
             for entry in dir_entries.flatten() {
                 let file_path = entry.path();
                 if file_path.extension().and_then(|ext| ext.to_str()) == Some("json")
-                    && file_path.file_name().and_then(|file_name| file_name.to_str()) != Some("theme.schema.json")
+                    && file_path
+                        .file_name()
+                        .and_then(|file_name| file_name.to_str())
+                        != Some("theme.schema.json")
                 {
                     if let Ok(file_content) = read_file_string(&file_path) {
-                        if let Ok(candidate_theme) = serde_json::from_str::<UnifiedTheme>(&file_content) {
+                        if let Ok(candidate_theme) =
+                            serde_json::from_str::<UnifiedTheme>(&file_content)
+                        {
                             if candidate_theme.name.eq_ignore_ascii_case(&name) {
                                 return Ok(candidate_theme);
                             }
@@ -293,7 +309,11 @@ pub async fn load_theme(state: State<'_, AppState>, name: String) -> Result<Unif
         }
     }
 
-    Err(AppError::io(format!("Theme '{}' not found in {}", name, themes_dir.display())))
+    Err(AppError::io(format!(
+        "Theme '{}' not found in {}",
+        name,
+        themes_dir.display()
+    )))
 }
 
 /// Persists a modified unified theme to disk atomically.
@@ -327,9 +347,11 @@ pub async fn save_theme(state: State<'_, AppState>, theme: UnifiedTheme) -> Resu
     // Custom themes must be saved using normalized name slug ({slug}.json)
     // rather than overwriting variant files ({variant}.json).
     let is_builtin_dark = theme.variant.eq_ignore_ascii_case("dark")
-        && (theme.name.eq_ignore_ascii_case("Tokyo Night Dark") || theme.name.eq_ignore_ascii_case("dark"));
+        && (theme.name.eq_ignore_ascii_case("Tokyo Night Dark")
+            || theme.name.eq_ignore_ascii_case("dark"));
     let is_builtin_light = theme.variant.eq_ignore_ascii_case("light")
-        && (theme.name.eq_ignore_ascii_case("Tokyo Night Light") || theme.name.eq_ignore_ascii_case("light"));
+        && (theme.name.eq_ignore_ascii_case("Tokyo Night Light")
+            || theme.name.eq_ignore_ascii_case("light"));
 
     let filename = if is_builtin_dark {
         "dark.json".to_string()
@@ -345,7 +367,11 @@ pub async fn save_theme(state: State<'_, AppState>, theme: UnifiedTheme) -> Resu
     let allowed = get_default_allowed_roots(&state.repo_root);
     validate_safe_path(&destination_path, &allowed)?;
     let serialized_content = serde_json::to_string_pretty(&theme)?;
-    atomic_write_file(&destination_path, &serialized_content, Some(ConfigFormat::Json))
+    atomic_write_file(
+        &destination_path,
+        &serialized_content,
+        Some(ConfigFormat::Json),
+    )
 }
 
 /// Retrieves the name of the currently active desktop theme.

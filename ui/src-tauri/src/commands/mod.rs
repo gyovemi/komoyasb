@@ -1,8 +1,8 @@
 //! IPC command modules bridging frontend operations with backend system services.
 
+pub mod mods;
+pub mod performance;
+pub mod statusbar;
+pub mod system;
 pub mod theme;
 pub mod tiling;
-pub mod statusbar;
-pub mod mods;
-pub mod system;
-pub mod performance;

@@ -67,20 +67,24 @@ foreach ($targetScriptFile in $psScripts) {
     $tokens = $null
     $errors = $null
     [System.Management.Automation.Language.Parser]::ParseInput((Get-Content -LiteralPath $targetScriptFile.FullName -Raw), [ref]$tokens, [ref]$errors) | Out-Null
-    if ($errors.Count -gt 0) {
-        $astErrors += "$($targetScriptFile.FullName): $($errors.Count) errors"
+    if (@($errors).Count -gt 0) {
+        $astErrors += "$($targetScriptFile.FullName): $(@($errors).Count) errors"
     }
 }
-if ($astErrors.Count -gt 0) {
+if (@($astErrors).Count -gt 0) {
     Write-Error "PowerShell AST validation failed:`n$($astErrors -join "`n")"
 }
-Write-Host "      All $($psScripts.Count) PowerShell scripts passed AST validation cleanly." -ForegroundColor Green
+Write-Host "      All $(@($psScripts).Count) PowerShell scripts passed AST validation cleanly." -ForegroundColor Green
 
 # 1.2 TypeScript compilation and frontend bundle build
 Write-Host "  [+] Compiling Frontend (TypeScript & Vite)..."
+$pnpmCmd = Get-Command pnpm -ErrorAction SilentlyContinue
+if (-not $pnpmCmd) {
+    throw "pnpm not found in PATH. Install pnpm (https://pnpm.io/installation) and rerun."
+}
 Push-Location $uiDir
 try {
-    & npm run build
+    pnpm run build
     if ($LASTEXITCODE -ne 0) {
         throw "Frontend build failed with exit code $LASTEXITCODE"
     }
@@ -97,14 +101,14 @@ $rustcCmd = Get-Command rustc -ErrorAction SilentlyContinue
 if ($cargoCmd -and $rustcCmd) {
     Write-Host "      Found Rust $($rustcCmd.Version) and Cargo $($cargoCmd.Version)." -ForegroundColor Green
     if (-not $SkipTests) {
-        Write-Host "  [+] Executing Rust backend unit tests..."
-        Push-Location (Join-Path $uiDir "src-tauri")
+        Write-Host "  [+] Executing Rust workspace unit tests (all crates)..."
+        Push-Location $scriptRoot
         try {
-            & cargo test --quiet
+            cargo test --workspace --locked --quiet
             if ($LASTEXITCODE -ne 0) {
-                throw "Cargo tests failed with exit code $LASTEXITCODE"
+                throw "Cargo workspace tests failed with exit code $LASTEXITCODE"
             }
-            Write-Host "      Cargo tests passed." -ForegroundColor Green
+            Write-Host "      Cargo workspace tests passed." -ForegroundColor Green
         } finally {
             Pop-Location
         }
@@ -130,7 +134,7 @@ if ($cargoCmd) {
     Push-Location $uiDir
     try {
         Write-Host "  [+] Running Tauri v2 NSIS bundle build..."
-        & npx tauri build --bundles nsis
+        pnpm exec tauri build --bundles nsis
         if ($LASTEXITCODE -eq 0) {
             $buildSucceeded = $true
         } else {
@@ -147,6 +151,30 @@ if ($cargoCmd) {
     } finally {
         Pop-Location
     }
+
+    # 2.2 Compile standalone runner (komoyasb-run.exe)
+    if (Test-Path (Join-Path $scriptRoot "runner\Cargo.toml")) {
+        Write-Host "  [+] Compiling Standalone Zero-Dependency Runner (komoyasb-run.exe)..."
+        Push-Location $scriptRoot
+        try {
+            & cargo build --release --manifest-path (Join-Path $scriptRoot "runner\Cargo.toml")
+            if ($LASTEXITCODE -ne 0) {
+                if ($Strict) {
+                    throw "Runner compilation failed with exit code $LASTEXITCODE"
+                }
+                Write-Warning "Runner compilation returned exit code $LASTEXITCODE"
+            } else {
+                Write-Host "      Runner compilation completed successfully." -ForegroundColor Green
+            }
+        } catch {
+            if ($Strict) {
+                throw
+            }
+            Write-Warning "Runner compilation encountered an error: $_"
+        } finally {
+            Pop-Location
+        }
+    }
 } else {
     if ($Strict) {
         throw "Cannot compile binary: Cargo/Rust toolchain is not installed on this machine and -Strict was specified."
@@ -158,7 +186,12 @@ if ($cargoCmd) {
 # Step 3: Staging to dist/ and SHA-256 generation
 Write-Host "`n[3/4] Staging Release Artifacts & Generating Checksums..." -ForegroundColor Yellow
 
-$tauriBundleDir = Join-Path $uiDir "src-tauri\target\release\bundle\nsis"
+# Resolve NSIS bundle directory: prefer workspace-root target/ (Cargo workspace output),
+# fall back to ui/src-tauri/target/ (legacy path before workspace unification).
+$tauriBundleDirPrimary  = Join-Path $scriptRoot "target\release\bundle\nsis"
+$tauriBundleDirFallback = Join-Path $uiDir "src-tauri\target\release\bundle\nsis"
+$tauriBundleDir = if (Test-Path $tauriBundleDirPrimary) { $tauriBundleDirPrimary } else { $tauriBundleDirFallback }
+
 if (Test-Path $tauriBundleDir) {
     $nsisFiles = Get-ChildItem -Path $tauriBundleDir -Filter "*.exe"
     foreach ($installerExe in $nsisFiles) {
@@ -166,30 +199,79 @@ if (Test-Path $tauriBundleDir) {
         Copy-Item -LiteralPath $installerExe.FullName -Destination $destPath -Force
         $sha256Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $destPath).Hash
         $hashFile = "$destPath.sha256"
-        "$sha256Hash  $($installerExe.Name)" | Set-Content -LiteralPath $hashFile -Encoding utf8
+        $writer = [System.IO.StreamWriter]::new($hashFile, $false, [System.Text.UTF8Encoding]::new($false))
+        $writer.Write("$sha256Hash  $($installerExe.Name)`r`n")
+        $writer.Dispose()
         Write-Host "  [+] Copied: $($installerExe.Name) -> $destPath" -ForegroundColor Green
         Write-Host "      SHA256: $sha256Hash"
         $generatedExePath = $destPath
+    }
+    if (-not $generatedExePath) {
+        if ($Strict) {
+            throw "NSIS bundle directory found at '$tauriBundleDir' but contained no .exe files. Build may have failed silently."
+        }
+        Write-Warning "NSIS bundle directory '$tauriBundleDir' contained no .exe installer files."
+    }
+} else {
+    if ($Strict) {
+        throw "NSIS bundle directory not found (checked '$tauriBundleDirPrimary' and '$tauriBundleDirFallback'). Tauri build may have failed."
+    }
+    Write-Warning "NSIS bundle directory not found. Skipping installer staging."
+}
+
+# Stage standalone komoyasb-run.exe
+$runnerCandidates = @(
+    (Join-Path $scriptRoot "target\release\komoyasb-run.exe"),
+    (Join-Path $scriptRoot "runner\target\release\komoyasb-run.exe")
+)
+foreach ($cand in $runnerCandidates) {
+    if (Test-Path $cand) {
+        $destRunner = Join-Path $distDir "komoyasb-run.exe"
+        Copy-Item -LiteralPath $cand -Destination $destRunner -Force
+        $sha256Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $destRunner).Hash
+        $hashFile = "$destRunner.sha256"
+        $writer = [System.IO.StreamWriter]::new($hashFile, $false, [System.Text.UTF8Encoding]::new($false))
+        $writer.Write("$sha256Hash  komoyasb-run.exe`r`n")
+        $writer.Dispose()
+        Write-Host "  [+] Copied: komoyasb-run.exe -> $destRunner" -ForegroundColor Green
+        Write-Host "      SHA256: $sha256Hash"
+        break
     }
 }
 
 # Generate unified SHA256SUMS.txt for all .exe files in dist/
 if (Test-Path $distDir) {
     $distExeFiles = Get-ChildItem -Path $distDir -Filter "*.exe" -File
-    if ($distExeFiles -and $distExeFiles.Count -gt 0) {
+    if ($distExeFiles -and @($distExeFiles).Count -gt 0) {
         $shaSumsLines = $distExeFiles | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLower()
             "$hash  $($_.Name)"
         }
         $shaSumsPath = Join-Path $distDir "SHA256SUMS.txt"
-        $shaSumsLines | Set-Content -LiteralPath $shaSumsPath -Encoding utf8
-        Write-Host "  [+] Generated unified SHA256SUMS.txt ($($distExeFiles.Count) artifacts)" -ForegroundColor Green
+        $writer = [System.IO.StreamWriter]::new($shaSumsPath, $false, [System.Text.UTF8Encoding]::new($false))
+        foreach ($line in $shaSumsLines) {
+            $writer.WriteLine($line)
+        }
+        $writer.Dispose()
+        Write-Host "  [+] Generated unified SHA256SUMS.txt ($(@($distExeFiles).Count) artifacts)" -ForegroundColor Green
     }
 }
 
 # Step 4: Summary Report
 Write-Host "`n[4/4] Release Build Summary" -ForegroundColor Cyan
 Write-Host "================================================================" -ForegroundColor Cyan
+
+$distRunnerPath = Join-Path $distDir "komoyasb-run.exe"
+
+if ($Strict) {
+    if (-not ($generatedExePath -and (Test-Path $generatedExePath))) {
+        throw "Strict mode: NSIS installer .exe not found in dist/. Build failed."
+    }
+    if (-not (Test-Path $distRunnerPath)) {
+        throw "Strict mode: komoyasb-run.exe not found in dist/. Runner compilation failed."
+    }
+}
+
 if ($generatedExePath -and (Test-Path $generatedExePath)) {
     $artifactItem = Get-Item $generatedExePath
     $sizeMb = [Math]::Round($artifactItem.Length / 1MB, 2)
@@ -200,11 +282,21 @@ if ($generatedExePath -and (Test-Path $generatedExePath)) {
     if (Test-Path (Join-Path $distDir "SHA256SUMS.txt")) {
         Write-Host "Checksums File: $(Join-Path $distDir 'SHA256SUMS.txt')" -ForegroundColor Green
     }
+} elseif (Test-Path $distRunnerPath) {
+    Write-Host "Status        : RUNNER COMPILED SUCCESSFULLY" -ForegroundColor Green
 } else {
     Write-Host "Status        : CONFIGURATION VERIFIED (Build pending Rust toolchain)" -ForegroundColor Yellow
     Write-Host "Frontend Dist : $(Resolve-Path (Join-Path $uiDir "dist"))"
     Write-Host "Bundled Files : configs/, themes/, scripts/, install.ps1, uninstall.ps1"
     Write-Host "NSIS Hooks    : ui/src-tauri/nsis/hooks.nsh"
     Write-Host "Next Step     : Run `build-release.ps1` after installing Rust (rustup)."
+}
+
+if (Test-Path $distRunnerPath) {
+    $runnerItem = Get-Item $distRunnerPath
+    $runnerSizeMb = [Math]::Round($runnerItem.Length / 1MB, 2)
+    Write-Host "Runner Binary : $($runnerItem.FullName)" -ForegroundColor Green
+    Write-Host "Runner Size   : $runnerSizeMb MB ($($runnerItem.Length) bytes)"
+    Write-Host "Runner SHA256 : $($runnerItem.FullName).sha256"
 }
 Write-Host "================================================================" -ForegroundColor Cyan

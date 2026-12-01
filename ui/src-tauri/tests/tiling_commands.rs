@@ -1,9 +1,9 @@
 mod common;
 
-use std::fs;
 use common::*;
 use komoyasb_control_center_lib::commands::tiling::*;
 use komoyasb_control_center_lib::error::AppError;
+use std::fs;
 
 #[tokio::test]
 async fn test_load_komorebi_config_success() {
@@ -11,7 +11,9 @@ async fn test_load_komorebi_config_success() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let config = load_komorebi_config(state).await.expect("load_komorebi_config failed");
+    let config = load_komorebi_config(state)
+        .await
+        .expect("load_komorebi_config failed");
     assert_eq!(config.cross_monitor_move_behaviour, "Insert");
     assert_eq!(config.default_workspace_padding, 8);
     assert!(config.border);
@@ -23,7 +25,13 @@ async fn test_load_komorebi_config_success() {
 #[tokio::test]
 async fn test_load_komorebi_config_missing_file_returns_io_error() {
     let repo = setup_test_repo();
-    fs::remove_file(repo.path().join("configs").join("komorebi").join("komorebi.json")).unwrap();
+    fs::remove_file(
+        repo.path()
+            .join("configs")
+            .join("komorebi")
+            .join("komorebi.json"),
+    )
+    .unwrap();
 
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
@@ -40,9 +48,13 @@ async fn test_load_komorebi_config_missing_file_returns_io_error() {
 async fn test_load_komorebi_config_corrupted_json_returns_parse_error() {
     let repo = setup_test_repo();
     fs::write(
-        repo.path().join("configs").join("komorebi").join("komorebi.json"),
+        repo.path()
+            .join("configs")
+            .join("komorebi")
+            .join("komorebi.json"),
         "{ corrupted json: ",
-    ).unwrap();
+    )
+    .unwrap();
 
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
@@ -67,7 +79,11 @@ async fn test_save_komorebi_config_atomic_write_and_readback() {
     config.border_style = "square".to_string();
 
     let save_res = save_komorebi_config(state.clone(), config).await;
-    assert!(save_res.is_ok(), "save_komorebi_config failed: {:?}", save_res.err());
+    assert!(
+        save_res.is_ok(),
+        "save_komorebi_config failed: {:?}",
+        save_res.err()
+    );
 
     let reloaded = load_komorebi_config(state).await.unwrap();
     assert_eq!(reloaded.default_workspace_padding, 16);
@@ -81,7 +97,9 @@ async fn test_load_and_save_float_rules() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let rules = load_float_rules(state.clone()).await.expect("load_float_rules failed");
+    let rules = load_float_rules(state.clone())
+        .await
+        .expect("load_float_rules failed");
     assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].name, "Flow Launcher");
     assert_eq!(rules[0].identifier.id, "Flow.Launcher.exe");
@@ -113,9 +131,13 @@ async fn test_load_and_save_float_rules() {
 async fn test_load_float_rules_corrupted_yaml_returns_parse_error() {
     let repo = setup_test_repo();
     fs::write(
-        repo.path().join("configs").join("komorebi").join("applications.yaml"),
+        repo.path()
+            .join("configs")
+            .join("komorebi")
+            .join("applications.yaml"),
         "- name: unclosed quote \"",
-    ).unwrap();
+    )
+    .unwrap();
 
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
@@ -134,7 +156,9 @@ async fn test_load_and_save_hotkeys() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let hotkeys = load_hotkeys(state.clone()).await.expect("load_hotkeys failed");
+    let hotkeys = load_hotkeys(state.clone())
+        .await
+        .expect("load_hotkeys failed");
     assert_eq!(hotkeys.len(), 3);
     assert_eq!(hotkeys[0].key, "h");
     assert_eq!(hotkeys[0].modifiers, vec!["alt"]);
@@ -186,7 +210,10 @@ async fn test_validate_hotkeys_clean_and_duplicate_conflicts() {
         },
     ];
     let conflicts = validate_hotkeys(clean_hotkeys).await.unwrap();
-    assert!(conflicts.is_empty(), "Expected zero conflicts for distinct bindings");
+    assert!(
+        conflicts.is_empty(),
+        "Expected zero conflicts for distinct bindings"
+    );
 
     // 2. Duplicate combination
     let duplicate_hotkeys = vec![
@@ -219,7 +246,8 @@ async fn test_validate_hotkeys_clean_and_duplicate_conflicts() {
 async fn test_tiling_commands_sandbox_redirection() {
     let repo = setup_test_repo();
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state = mock_state(&app_state);
 
     let mut config = load_komorebi_config(state.clone()).await.unwrap();
@@ -229,11 +257,22 @@ async fn test_tiling_commands_sandbox_redirection() {
     assert!(save_res.is_ok());
 
     // Original live file remains unchanged
-    let live_content = fs::read_to_string(repo.path().join("configs").join("komorebi").join("komorebi.json")).unwrap();
+    let live_content = fs::read_to_string(
+        repo.path()
+            .join("configs")
+            .join("komorebi")
+            .join("komorebi.json"),
+    )
+    .unwrap();
     assert!(!live_content.contains("99"));
 
     // Shadow sandbox file has new value
-    let shadow_path = sandbox.path().join("repo").join("configs").join("komorebi").join("komorebi.json");
+    let shadow_path = sandbox
+        .path()
+        .join("repo")
+        .join("configs")
+        .join("komorebi")
+        .join("komorebi.json");
     assert!(shadow_path.exists());
     let shadow_content = fs::read_to_string(shadow_path).unwrap();
     assert!(shadow_content.contains("99"));

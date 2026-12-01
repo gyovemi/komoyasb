@@ -1,5 +1,6 @@
 # Dependencies
 node_modules/
+package-lock.json
 
 # Tauri / Rust build artifacts
 target/
@@ -19,8 +20,13 @@ test-summary.md
 
 # Runtime and local state
 themes/.current_theme
+themes/.current_perf
 themes/.backups/
 themes/.latest_backup.txt
+
+# Checksum artifacts
+*.sha256
+SHA256SUMS.txt
 
 # OS and Editor metadata
 .DS_Store

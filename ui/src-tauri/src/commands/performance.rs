@@ -3,17 +3,17 @@
 //! Provides granular query and transactional mutation for hardware performance tiers
 //! ("ultra-low", "balanced", "visual-rich", "gaming") across Komorebi, YASB, DWM, and Windows OS.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use tauri::State;
-use serde::{Deserialize, Serialize};
 
+use crate::commands::system::ApplyResult;
 use crate::error::AppError;
 use crate::state::AppState;
 use crate::utils::atomic_write::{atomic_write_file, read_file_string};
 use crate::utils::process::run_powershell_script;
 use crate::utils::validator::{validate_performance_profile, ConfigFormat};
-use crate::commands::system::ApplyResult;
 
 /// Performance and animation tuning options for the Komorebi tiling engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -430,7 +430,9 @@ fn get_default_performance_config() -> PerformanceConfig {
 /// Returns [`AppError::IoError`] if file reading fails.
 /// Returns [`AppError::ParseError`] if JSON parsing fails.
 #[tauri::command]
-pub async fn get_performance_config(state: State<'_, AppState>) -> Result<PerformanceConfig, AppError> {
+pub async fn get_performance_config(
+    state: State<'_, AppState>,
+) -> Result<PerformanceConfig, AppError> {
     let config_path = get_performance_config_path(&state);
 
     if !config_path.exists() {
@@ -497,28 +499,41 @@ pub async fn set_performance_profile(
 ) -> Result<ApplyResult, AppError> {
     validate_performance_profile(&profile)?;
 
-    // 1. If performance.json exists, update active_profile in it
-    let config_path = get_performance_config_path(&state);
-    if config_path.exists() {
-        if let Ok(file_content) = read_file_string(&config_path) {
-            if let Ok(mut parsed_config) = serde_json::from_str::<PerformanceConfig>(&file_content) {
-                parsed_config.active_profile = profile.clone();
-                if let Ok(serialized_content) = serde_json::to_string_pretty(&parsed_config) {
-                    let _ = atomic_write_file(&config_path, &serialized_content, Some(ConfigFormat::Json));
+    let is_dry_run = dry_run || state.sandbox.is_sandboxed;
+
+    if !is_dry_run {
+        // 1. If performance.json exists, update active_profile in it
+        let config_path = get_performance_config_path(&state);
+        if config_path.exists() {
+            if let Ok(file_content) = read_file_string(&config_path) {
+                if let Ok(mut parsed_config) =
+                    serde_json::from_str::<PerformanceConfig>(&file_content)
+                {
+                    parsed_config.active_profile = profile.clone();
+                    if let Ok(serialized_content) = serde_json::to_string_pretty(&parsed_config) {
+                        let _ = atomic_write_file(
+                            &config_path,
+                            &serialized_content,
+                            Some(ConfigFormat::Json),
+                        );
+                    }
                 }
             }
         }
+
+        // 2. Write themes/.current_perf marker file
+        let current_perf_path =
+            state.resolve_path(&state.repo_root.join("themes").join(".current_perf"));
+        let _ = atomic_write_file(&current_perf_path, &profile, None);
     }
 
-    // 2. Write themes/.current_perf marker file
-    let current_perf_path = state.resolve_path(&state.repo_root.join("themes").join(".current_perf"));
-    let _ = atomic_write_file(&current_perf_path, &profile, None);
-
     // 3. Invoke Set-PerformanceProfile.ps1 (or fallback to sync-theme.ps1)
-    let script_path = state.repo_root.join("scripts").join("Set-PerformanceProfile.ps1");
+    let script_path = state
+        .repo_root
+        .join("scripts")
+        .join("Set-PerformanceProfile.ps1");
     let fallback_script = state.repo_root.join("scripts").join("sync-theme.ps1");
 
-    let is_dry_run = dry_run || state.sandbox.is_sandboxed;
     let mut command_args = Vec::new();
 
     let target_script = if script_path.exists() {

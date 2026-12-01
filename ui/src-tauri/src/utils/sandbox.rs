@@ -4,9 +4,9 @@
 //! dry-run provisioning simulations, projecting configuration targets into an isolated
 //! shadow directory structure to maintain host system safety.
 
-use std::path::{Path, PathBuf};
-use std::fs;
 use crate::error::AppError;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 /// Runtime context tracking whether sandbox isolation is active and remapping targets.
 #[derive(Debug, Clone)]
@@ -30,7 +30,9 @@ impl SandboxContext {
     ///
     /// Configured [`SandboxContext`] with isolation enabled if `UI_SANDBOX_DIR` is present.
     pub fn new(live_working_dir: PathBuf) -> Self {
-        let sandbox_env = std::env::var("UI_SANDBOX_DIR").ok().filter(|s| !s.trim().is_empty());
+        let sandbox_env = std::env::var("UI_SANDBOX_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
         match sandbox_env {
             Some(dir_str) => {
                 let sandbox_root = PathBuf::from(dir_str);
@@ -63,8 +65,13 @@ impl SandboxContext {
         let timestamp = chrono::Utc::now().format("%Y%m%d_%H%M%S_%3f").to_string();
         let shadow_path = system_temp_dir.join(format!("komoyasb-dryrun-{}", timestamp));
 
-        fs::create_dir_all(&shadow_path)
-            .map_err(|e| AppError::io(format!("Failed to create shadow root at {}: {}", shadow_path.display(), e)))?;
+        fs::create_dir_all(&shadow_path).map_err(|e| {
+            AppError::io(format!(
+                "Failed to create shadow root at {}: {}",
+                shadow_path.display(),
+                e
+            ))
+        })?;
 
         Ok(shadow_path)
     }
@@ -84,7 +91,10 @@ impl SandboxContext {
     /// # Errors
     ///
     /// Returns [`AppError::IoError`] if the ledger does not exist.
-    pub fn find_ledger(explicit_path: Option<&Path>, shadow_root: Option<&Path>) -> Result<PathBuf, AppError> {
+    pub fn find_ledger(
+        explicit_path: Option<&Path>,
+        shadow_root: Option<&Path>,
+    ) -> Result<PathBuf, AppError> {
         if let Some(explicit_ledger) = explicit_path {
             if explicit_ledger.exists() {
                 return Ok(explicit_ledger.to_path_buf());
@@ -98,7 +108,9 @@ impl SandboxContext {
             }
         }
 
-        Err(AppError::io("Execution ledger.json not found in target shadow path"))
+        Err(AppError::io(
+            "Execution ledger.json not found in target shadow path",
+        ))
     }
 
     /// Remaps a target path if sandbox virtualization is active.
@@ -221,7 +233,10 @@ mod tests {
 
         let repo_file = repo_root.join("themes").join("tokyo.json");
         let remapped = context.remap_path(&repo_file);
-        assert_eq!(remapped, sandbox_root.join("repo").join("themes").join("tokyo.json"));
+        assert_eq!(
+            remapped,
+            sandbox_root.join("repo").join("themes").join("tokyo.json")
+        );
     }
 
     #[test]
@@ -236,9 +251,19 @@ mod tests {
             live_working_dir: PathBuf::from("C:\\repo"),
         };
 
-        let config_file = PathBuf::from(dummy_home).join(".config").join("komorebi").join("komorebi.json");
+        let config_file = PathBuf::from(dummy_home)
+            .join(".config")
+            .join("komorebi")
+            .join("komorebi.json");
         let remapped = context.remap_path(&config_file);
-        assert_eq!(remapped, sandbox_root.join("userprofile").join(".config").join("komorebi").join("komorebi.json"));
+        assert_eq!(
+            remapped,
+            sandbox_root
+                .join("userprofile")
+                .join(".config")
+                .join("komorebi")
+                .join("komorebi.json")
+        );
     }
 
     #[test]

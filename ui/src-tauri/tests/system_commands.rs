@@ -1,18 +1,21 @@
 mod common;
 
-use std::fs;
 use common::*;
 use komoyasb_control_center_lib::commands::system::*;
 use komoyasb_control_center_lib::error::AppError;
+use std::fs;
 
 #[tokio::test]
 async fn test_check_deployment_status_sandboxed() {
     let repo = setup_test_repo();
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let status = check_deployment_status(state).await.expect("check_deployment_status failed");
+    let status = check_deployment_status(state)
+        .await
+        .expect("check_deployment_status failed");
     assert!(status.is_deployed);
     assert!(status.komorebi_config_exists);
     assert!(status.yasb_config_exists);
@@ -27,7 +30,9 @@ async fn test_check_deployment_status_non_sandboxed() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let status = check_deployment_status(state).await.expect("check_deployment_status failed");
+    let status = check_deployment_status(state)
+        .await
+        .expect("check_deployment_status failed");
     // Verify fields are populated without panic
     let _ = status.is_deployed;
     let _ = status.komorebi_config_exists;
@@ -47,11 +52,15 @@ async fn test_get_sandbox_state_both_modes() {
 
     // 2. Sandboxed
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state_sandboxed = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state_sandboxed =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state_sandboxed = mock_state(&app_state_sandboxed);
     let info_sandboxed = get_sandbox_state(state_sandboxed).await.unwrap();
     assert!(info_sandboxed.is_sandboxed);
-    assert_eq!(info_sandboxed.sandbox_path, Some(sandbox.path().to_string_lossy().to_string()));
+    assert_eq!(
+        info_sandboxed.sandbox_path,
+        Some(sandbox.path().to_string_lossy().to_string())
+    );
 }
 
 #[tokio::test]
@@ -60,21 +69,27 @@ async fn test_get_services_status_sandboxed_and_live() {
 
     // Sandboxed returns simulated active services
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state_sandboxed = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state_sandboxed =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state_sandboxed = mock_state(&app_state_sandboxed);
 
-    let services = get_services_status(state_sandboxed).await.expect("get_services_status failed");
+    let services = get_services_status(state_sandboxed)
+        .await
+        .expect("get_services_status failed");
     assert_eq!(services.len(), 4);
     for svc in services {
-        assert!(svc.isRunning);
+        assert!(svc.is_running);
         assert!(svc.pid.is_some());
-        assert!(svc.memoryBytes > 0);
+        assert!(svc.memory_bytes > 0);
+        assert!(!svc.display_name.is_empty());
     }
 
     // Live mode queries system telemetry
     let app_state_live = create_test_app_state(repo.path().to_path_buf());
     let state_live = mock_state(&app_state_live);
-    let live_services = get_services_status(state_live).await.expect("get_services_status live failed");
+    let live_services = get_services_status(state_live)
+        .await
+        .expect("get_services_status live failed");
     assert_eq!(live_services.len(), 4);
 }
 
@@ -84,7 +99,9 @@ async fn test_get_backups_and_restore_backup() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let backups = get_backups(state.clone()).await.expect("get_backups failed");
+    let backups = get_backups(state.clone())
+        .await
+        .expect("get_backups failed");
     assert_eq!(backups.len(), 1);
     assert_eq!(backups[0].timestamp, "20261120_120000");
     assert_eq!(backups[0].files.len(), 1);
@@ -92,7 +109,11 @@ async fn test_get_backups_and_restore_backup() {
 
     // Restore existing backup
     let restore_res = restore_backup(state.clone(), "20261120_120000".to_string()).await;
-    assert!(restore_res.is_ok(), "restore_backup failed: {:?}", restore_res.err());
+    assert!(
+        restore_res.is_ok(),
+        "restore_backup failed: {:?}",
+        restore_res.err()
+    );
 
     // Restore non-existent backup returns IoError
     let missing_restore = restore_backup(state, "99999999_999999".to_string()).await;
@@ -128,10 +149,15 @@ async fn test_get_backups_empty_when_no_directory() {
 async fn test_service_action_sandboxed() {
     let repo = setup_test_repo();
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    for action in [ServiceControlAction::Start, ServiceControlAction::Stop, ServiceControlAction::Restart] {
+    for action in [
+        ServiceControlAction::Start,
+        ServiceControlAction::Stop,
+        ServiceControlAction::Restart,
+    ] {
         let res = service_action(state.clone(), "komorebi".to_string(), action).await;
         assert!(res.is_ok(), "service_action failed: {:?}", res.err());
     }
@@ -143,12 +169,39 @@ async fn test_apply_sync_theme_dry_run() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let result = apply_sync_theme(state, true).await;
-    assert!(result.is_ok(), "apply_sync_theme failed: {:?}", result.err());
+    let result = apply_sync_theme(state, true, None).await;
+    assert!(
+        result.is_ok(),
+        "apply_sync_theme failed: {:?}",
+        result.err()
+    );
 
     let res = result.unwrap();
     assert_eq!(res.theme_name, "Tokyo Night Dark");
-    assert!(res.rendered_files.contains(&"configs/komorebi/komorebi.json".to_string()));
+    assert!(res
+        .rendered_files
+        .contains(&"configs/komorebi/komorebi.json".to_string()));
+    assert!(res.reloaded_services.contains(&"komorebi".to_string()));
+}
+
+#[tokio::test]
+async fn test_apply_sync_theme_dry_run_no_admin() {
+    let repo = setup_test_repo();
+    let app_state = create_test_app_state(repo.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let result = apply_sync_theme(state, true, Some(true)).await;
+    assert!(
+        result.is_ok(),
+        "apply_sync_theme with no_admin=Some(true) failed: {:?}",
+        result.err()
+    );
+
+    let res = result.unwrap();
+    assert_eq!(res.theme_name, "Tokyo Night Dark");
+    assert!(res
+        .rendered_files
+        .contains(&"configs/komorebi/komorebi.json".to_string()));
     assert!(res.reloaded_services.contains(&"komorebi".to_string()));
 }
 
@@ -195,11 +248,17 @@ async fn test_execute_full_dryrun_sandboxed() {
     }"#;
     fs::write(&ledger_path, mock_ledger_json).unwrap();
 
-    let app_state = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let dryrun_result = execute_full_dryrun(state, Some("Tokyo Night Dark".to_string()), Some(true)).await;
-    assert!(dryrun_result.is_ok(), "execute_full_dryrun failed: {:?}", dryrun_result.err());
+    let dryrun_result =
+        execute_full_dryrun(state, Some("Tokyo Night Dark".to_string()), Some(true)).await;
+    assert!(
+        dryrun_result.is_ok(),
+        "execute_full_dryrun failed: {:?}",
+        dryrun_result.err()
+    );
 
     let ledger = dryrun_result.unwrap();
     assert_eq!(ledger.session_id, "test-session-123");
@@ -218,7 +277,8 @@ async fn test_get_privilege_status_command() {
 
     // 1. Sandboxed mode always returns isRootless = true, isElevated = false
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state_sandboxed = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state_sandboxed =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state_sandboxed = mock_state(&app_state_sandboxed);
     let priv_sandboxed = get_privilege_status(state_sandboxed).await.unwrap();
     assert!(!priv_sandboxed.is_elevated);
@@ -248,10 +308,17 @@ async fn test_restore_backup_path_traversal_rejection() {
 
     for bad in traversal_timestamps {
         let res = restore_backup(state.clone(), bad.to_string()).await;
-        assert!(res.is_err(), "Expected restore_backup to reject traversal timestamp: {:?}", bad);
+        assert!(
+            res.is_err(),
+            "Expected restore_backup to reject traversal timestamp: {:?}",
+            bad
+        );
         match res.unwrap_err() {
             AppError::SandboxViolation { .. } | AppError::ValidationFailed { .. } => {}
-            other => panic!("Expected SandboxViolation or ValidationFailed for {:?}, got {:?}", bad, other),
+            other => panic!(
+                "Expected SandboxViolation or ValidationFailed for {:?}, got {:?}",
+                bad, other
+            ),
         }
     }
 }
@@ -262,7 +329,11 @@ async fn test_restore_backup_with_manifest_restores_to_original_destination() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let backup_dir = repo.path().join("themes").join(".backups").join("20261122_150000");
+    let backup_dir = repo
+        .path()
+        .join("themes")
+        .join(".backups")
+        .join("20261122_150000");
     fs::create_dir_all(&backup_dir).unwrap();
 
     let backup_komorebi = backup_dir.join("komorebi.json.backup");
@@ -271,7 +342,11 @@ async fn test_restore_backup_with_manifest_restores_to_original_destination() {
     let backup_yasb = backup_dir.join("config.yaml.backup");
     fs::write(&backup_yasb, "restored_yasb: true\n").unwrap();
 
-    let orig_komorebi = repo.path().join("configs").join("komorebi").join("komorebi.json");
+    let orig_komorebi = repo
+        .path()
+        .join("configs")
+        .join("komorebi")
+        .join("komorebi.json");
     let orig_yasb = repo.path().join("configs").join("yasb").join("config.yaml");
 
     // Overwrite live targets with garbage before restoration
@@ -292,11 +367,19 @@ async fn test_restore_backup_with_manifest_restores_to_original_destination() {
             }
         ]
     });
-    fs::write(backup_dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    fs::write(
+        backup_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
 
     // Execute restore_backup
     let restore_result = restore_backup(state.clone(), "20261122_150000".to_string()).await;
-    assert!(restore_result.is_ok(), "restore_backup with manifest failed: {:?}", restore_result.err());
+    assert!(
+        restore_result.is_ok(),
+        "restore_backup with manifest failed: {:?}",
+        restore_result.err()
+    );
 
     // Verify files restored to their exact original destinations
     let restored_komorebi_content = fs::read_to_string(&orig_komorebi).unwrap();
@@ -306,7 +389,12 @@ async fn test_restore_backup_with_manifest_restores_to_original_destination() {
     assert!(restored_yasb_content.contains("restored_yasb: true"));
 
     // Verify files were NOT dumped into configs/komorebi/ with backup names
-    assert!(!repo.path().join("configs").join("komorebi").join("config.yaml.backup").exists());
+    assert!(!repo
+        .path()
+        .join("configs")
+        .join("komorebi")
+        .join("config.yaml.backup")
+        .exists());
 }
 
 #[tokio::test]
@@ -315,7 +403,11 @@ async fn test_restore_backup_manifest_traversal_rejection() {
     let app_state = create_test_app_state(repo.path().to_path_buf());
     let state = mock_state(&app_state);
 
-    let backup_dir = repo.path().join("themes").join(".backups").join("20261122_999999");
+    let backup_dir = repo
+        .path()
+        .join("themes")
+        .join(".backups")
+        .join("20261122_999999");
     fs::create_dir_all(&backup_dir).unwrap();
     let safe_backup = backup_dir.join("safe.json");
     fs::write(&safe_backup, "{}").unwrap();
@@ -330,13 +422,23 @@ async fn test_restore_backup_manifest_traversal_rejection() {
             }
         ]
     });
-    fs::write(backup_dir.join("manifest.json"), serde_json::to_string_pretty(&bad_manifest).unwrap()).unwrap();
+    fs::write(
+        backup_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&bad_manifest).unwrap(),
+    )
+    .unwrap();
 
     let res = restore_backup(state, "20261122_999999".to_string()).await;
-    assert!(res.is_err(), "Expected manifest path traversal to be rejected");
+    assert!(
+        res.is_err(),
+        "Expected manifest path traversal to be rejected"
+    );
     match res.unwrap_err() {
         AppError::SandboxViolation { .. } => {}
-        other => panic!("Expected SandboxViolation for manifest traversal, got {:?}", other),
+        other => panic!(
+            "Expected SandboxViolation for manifest traversal, got {:?}",
+            other
+        ),
     }
 }
 
@@ -344,20 +446,96 @@ async fn test_restore_backup_manifest_traversal_rejection() {
 async fn test_service_action_supports_bulk_all_and_individual_services() {
     let repo = setup_test_repo();
     let sandbox = tempfile::tempdir().unwrap();
-    let app_state = create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
     let state = mock_state(&app_state);
 
     // Bulk supervisor action with "all"
-    let all_res = service_action(state.clone(), "all".to_string(), ServiceControlAction::Restart).await;
-    assert!(all_res.is_ok(), "service_action for 'all' failed: {:?}", all_res.err());
+    let all_res = service_action(
+        state.clone(),
+        "all".to_string(),
+        ServiceControlAction::Restart,
+    )
+    .await;
+    assert!(
+        all_res.is_ok(),
+        "service_action for 'all' failed: {:?}",
+        all_res.err()
+    );
 
     // Individual service actions
     for svc in ["komorebi", "whkd", "yasb", "watchdog"] {
         let res = service_action(state.clone(), svc.to_string(), ServiceControlAction::Start).await;
-        assert!(res.is_ok(), "service_action for '{}' failed: {:?}", svc, res.err());
+        assert!(
+            res.is_ok(),
+            "service_action for '{}' failed: {:?}",
+            svc,
+            res.err()
+        );
     }
 
     // Invalid service names rejected by validation
-    let bad_res = service_action(state, "../evil_service".to_string(), ServiceControlAction::Restart).await;
+    let bad_res = service_action(
+        state,
+        "../evil_service".to_string(),
+        ServiceControlAction::Restart,
+    )
+    .await;
     assert!(bad_res.is_err());
+}
+
+#[tokio::test]
+async fn test_service_info_serde_mapping() {
+    let info = ServiceInfo {
+        name: "komorebi".to_string(),
+        display_name: "Komorebi Window Manager".to_string(),
+        is_running: true,
+        pid: Some(4242),
+        memory_bytes: 52_428_800,
+        cpu_percent: 1.5,
+        uptime_seconds: 7200,
+    };
+
+    // Serialize to JSON and verify camelCase keys expected by frontend
+    let json_value = serde_json::to_value(&info).expect("Failed to serialize ServiceInfo");
+    assert_eq!(json_value["name"], "komorebi");
+    assert_eq!(json_value["displayName"], "Komorebi Window Manager");
+    assert_eq!(json_value["isRunning"], true);
+    assert_eq!(json_value["pid"], 4242);
+    assert_eq!(json_value["memoryBytes"], 52_428_800);
+    assert_eq!(json_value["cpuPercent"], 1.5);
+    assert_eq!(json_value["uptimeSeconds"], 7200);
+
+    // Deserialize from JSON with camelCase keys back into Rust snake_case struct
+    let deserialized: ServiceInfo =
+        serde_json::from_value(json_value).expect("Failed to deserialize ServiceInfo");
+    assert_eq!(deserialized.name, "komorebi");
+    assert_eq!(deserialized.display_name, "Komorebi Window Manager");
+    assert!(deserialized.is_running);
+    assert_eq!(deserialized.pid, Some(4242));
+    assert_eq!(deserialized.memory_bytes, 52_428_800);
+    assert!((deserialized.cpu_percent - 1.5).abs() < f32::EPSILON);
+    assert_eq!(deserialized.uptime_seconds, 7200);
+}
+
+#[tokio::test]
+async fn test_tauri_bundle_includes_performance_json() {
+    let tauri_conf_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+    let conf_content =
+        fs::read_to_string(&tauri_conf_path).expect("Failed to read tauri.conf.json");
+    let conf_json: serde_json::Value =
+        serde_json::from_str(&conf_content).expect("Failed to parse tauri.conf.json");
+
+    let resources = conf_json["bundle"]["resources"]
+        .as_array()
+        .expect("bundle.resources is not an array");
+
+    let has_performance_json = resources
+        .iter()
+        .any(|v| v.as_str() == Some("../../performance.json"));
+
+    assert!(
+        has_performance_json,
+        "tauri.conf.json bundle.resources must contain ../../performance.json"
+    );
 }

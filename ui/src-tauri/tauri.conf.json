@@ -5,9 +5,9 @@
   "identifier": "com.komoyasb.controlcenter",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build"
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "pnpm run dev",
+    "beforeBuildCommand": "pnpm run build"
   },
   "app": {
     "windows": [
@@ -21,7 +21,7 @@
         "fullscreen": false,
         "decorations": true,
         "transparent": true,
-        "effects": {
+        "windowEffects": {
           "effects": ["mica"],
           "state": "active",
           "radius": 8.0
@@ -47,7 +47,8 @@
       "../../themes/**/*",
       "../../scripts/**/*",
       "../../install.ps1",
-      "../../uninstall.ps1"
+      "../../uninstall.ps1",
+      "../../performance.json"
     ],
     "windows": {
       "nsis": {

@@ -3,13 +3,14 @@
 //! Provides deployment state verification, interactive installation streaming via
 //! Tauri events, dry-run ledger execution parsing, and background service lifecycle control.
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tauri::{Emitter, State, Window};
-use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -80,7 +81,9 @@ pub fn is_process_elevated() -> bool {
     unsafe {
         let mut token: *mut std::ffi::c_void = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0 {
-            let mut elevation = TokenElevationStruct { token_is_elevated: 0 };
+            let mut elevation = TokenElevationStruct {
+                token_is_elevated: 0,
+            };
             let mut return_len = 0u32;
             let ok = GetTokenInformation(
                 token,
@@ -347,7 +350,9 @@ pub struct ExecutionLedger {
 /// * `Ok(DeploymentStatus)` - Comprehensive deployment readiness snapshot.
 /// * `Err(AppError)` - If status verification encounters an unrecoverable fault.
 #[tauri::command]
-pub async fn check_deployment_status(state: State<'_, AppState>) -> Result<DeploymentStatus, AppError> {
+pub async fn check_deployment_status(
+    state: State<'_, AppState>,
+) -> Result<DeploymentStatus, AppError> {
     if state.sandbox.is_sandboxed {
         return Ok(DeploymentStatus {
             is_deployed: true,
@@ -362,8 +367,14 @@ pub async fn check_deployment_status(state: State<'_, AppState>) -> Result<Deplo
     let user_home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
     let user_home_path = PathBuf::from(user_home);
 
-    let komorebi_config_path = user_home_path.join(".config").join("komorebi").join("komorebi.json");
-    let yasb_config_path = user_home_path.join(".config").join("yasb").join("config.yaml");
+    let komorebi_config_path = user_home_path
+        .join(".config")
+        .join("komorebi")
+        .join("komorebi.json");
+    let yasb_config_path = user_home_path
+        .join(".config")
+        .join("yasb")
+        .join("config.yaml");
     let whkd_config_path = user_home_path.join(".config").join("whkdrc");
 
     let is_komorebi_present = komorebi_config_path.exists();
@@ -378,7 +389,7 @@ pub async fn check_deployment_status(state: State<'_, AppState>) -> Result<Deplo
         system_monitor.refresh_all();
         let target_service_names = ["komorebi", "whkd", "yasb"];
         let mut running_count = 0;
-        for (_, process_record) in system_monitor.processes() {
+        for process_record in system_monitor.processes().values() {
             let process_name = process_record.name().to_lowercase();
             for service_name in target_service_names {
                 if process_name.contains(service_name) {
@@ -399,6 +410,9 @@ pub async fn check_deployment_status(state: State<'_, AppState>) -> Result<Deplo
         missing_tools: vec![],
     })
 }
+
+/// Default timeout for interactive provisioning executions (10 minutes).
+pub const PROVISIONING_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Spawns `install.ps1` with real-time IPC log streaming to the frontend.
 ///
@@ -442,7 +456,8 @@ pub async fn run_install_provisioning(
         script_path_string,
     ];
 
-    let is_rootless = no_admin.unwrap_or(false) || state.sandbox.is_sandboxed || !is_process_elevated();
+    let is_rootless =
+        no_admin.unwrap_or(false) || state.sandbox.is_sandboxed || !is_process_elevated();
     if is_rootless {
         command_args.push("-NoAdmin".to_string());
     }
@@ -480,20 +495,27 @@ pub async fn run_install_provisioning(
         .spawn()
         .map_err(|e| AppError::process(format!("Failed to launch provisioning process: {}", e)))?;
 
-    let stdout_stream = child_process.stdout.take()
+    let stdout_stream = child_process
+        .stdout
+        .take()
         .ok_or_else(|| AppError::process("Failed to open child stdout stream"))?;
-    let stderr_stream = child_process.stderr.take()
+    let stderr_stream = child_process
+        .stderr
+        .take()
         .ok_or_else(|| AppError::process("Failed to open child stderr stream"))?;
 
     let window_for_stdout = window.clone();
     let stdout_task = tokio::task::spawn_blocking(move || {
         let stream_reader = BufReader::new(stdout_stream);
         let mut accumulated_log = String::new();
-        for line_result in stream_reader.lines().flatten() {
-            let _ = window_for_stdout.emit("install-log", InstallLogPayload {
-                line: line_result.clone(),
-                is_error: false,
-            });
+        for line_result in stream_reader.lines().map_while(Result::ok) {
+            let _ = window_for_stdout.emit(
+                "install-log",
+                InstallLogPayload {
+                    line: line_result.clone(),
+                    is_error: false,
+                },
+            );
             accumulated_log.push_str(&line_result);
             accumulated_log.push('\n');
         }
@@ -504,19 +526,53 @@ pub async fn run_install_provisioning(
     let stderr_task = tokio::task::spawn_blocking(move || {
         let stream_reader = BufReader::new(stderr_stream);
         let mut accumulated_err = String::new();
-        for line_result in stream_reader.lines().flatten() {
-            let _ = window_for_stderr.emit("install-log", InstallLogPayload {
-                line: line_result.clone(),
-                is_error: true,
-            });
+        for line_result in stream_reader.lines().map_while(Result::ok) {
+            let _ = window_for_stderr.emit(
+                "install-log",
+                InstallLogPayload {
+                    line: line_result.clone(),
+                    is_error: true,
+                },
+            );
             accumulated_err.push_str(&line_result);
             accumulated_err.push('\n');
         }
         accumulated_err
     });
 
-    let process_status = child_process.wait()
-        .map_err(|e| AppError::process(format!("Failed waiting for child process: {}", e)))?;
+    let start_time = Instant::now();
+    let poll_interval = Duration::from_millis(100);
+
+    let process_status = loop {
+        match child_process.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if start_time.elapsed() >= PROVISIONING_TIMEOUT {
+                    let _ = child_process.kill();
+                    let _ = child_process.wait();
+                    if let Some(temporary_shadow_dir) = shadow_root_path {
+                        let _ = fs::remove_dir_all(temporary_shadow_dir);
+                    }
+                    return Err(AppError::process(format!(
+                        "Installation provisioning timed out after {}s",
+                        PROVISIONING_TIMEOUT.as_secs()
+                    )));
+                }
+                tokio::time::sleep(poll_interval).await;
+            }
+            Err(e) => {
+                let _ = child_process.kill();
+                let _ = child_process.wait();
+                if let Some(temporary_shadow_dir) = shadow_root_path {
+                    let _ = fs::remove_dir_all(temporary_shadow_dir);
+                }
+                return Err(AppError::process(format!(
+                    "Failed waiting for child process: {}",
+                    e
+                )));
+            }
+        }
+    };
 
     let captured_stdout = stdout_task.await.unwrap_or_default();
     let captured_stderr = stderr_task.await.unwrap_or_default();
@@ -655,20 +711,21 @@ pub async fn get_services_status(state: State<'_, AppState>) -> Result<Vec<Servi
         for (service_name, display_label) in monitored_service_definitions {
             service_status_list.push(ServiceInfo {
                 name: service_name.to_string(),
-                displayName: display_label.to_string(),
-                isRunning: true,
+                display_name: display_label.to_string(),
+                is_running: true,
                 pid: Some(1234),
-                memoryBytes: 42_000_000,
-                cpuPercent: 0.5,
-                uptimeSeconds: 3600,
+                memory_bytes: 42_000_000,
+                cpu_percent: 0.5,
+                uptime_seconds: 3600,
             });
         }
         return Ok(service_status_list);
     }
 
-    let mut system_monitor = state.sys.lock().map_err(|e| {
-        AppError::process(format!("Failed to acquire system mutex: {}", e))
-    })?;
+    let mut system_monitor = state
+        .sys
+        .lock()
+        .map_err(|e| AppError::process(format!("Failed to acquire system mutex: {}", e)))?;
     system_monitor.refresh_all();
 
     for (service_name, display_label) in monitored_service_definitions {
@@ -676,7 +733,12 @@ pub async fn get_services_status(state: State<'_, AppState>) -> Result<Vec<Servi
         for (pid, process_record) in system_monitor.processes() {
             let process_name = process_record.name();
             if process_name.to_lowercase().contains(service_name) {
-                matched_metrics = Some((pid.as_u32(), process_record.memory(), process_record.cpu_usage(), process_record.run_time()));
+                matched_metrics = Some((
+                    pid.as_u32(),
+                    process_record.memory(),
+                    process_record.cpu_usage(),
+                    process_record.run_time(),
+                ));
                 break;
             }
         }
@@ -684,22 +746,22 @@ pub async fn get_services_status(state: State<'_, AppState>) -> Result<Vec<Servi
         if let Some((process_id, memory_bytes, cpu_percent, uptime_seconds)) = matched_metrics {
             service_status_list.push(ServiceInfo {
                 name: service_name.to_string(),
-                displayName: display_label.to_string(),
-                isRunning: true,
+                display_name: display_label.to_string(),
+                is_running: true,
                 pid: Some(process_id),
-                memoryBytes: memory_bytes,
-                cpuPercent: cpu_percent,
-                uptimeSeconds: uptime_seconds,
+                memory_bytes,
+                cpu_percent,
+                uptime_seconds,
             });
         } else {
             service_status_list.push(ServiceInfo {
                 name: service_name.to_string(),
-                displayName: display_label.to_string(),
-                isRunning: false,
+                display_name: display_label.to_string(),
+                is_running: false,
                 pid: None,
-                memoryBytes: 0,
-                cpuPercent: 0.0,
-                uptimeSeconds: 0,
+                memory_bytes: 0,
+                cpu_percent: 0.0,
+                uptime_seconds: 0,
             });
         }
     }
@@ -749,11 +811,7 @@ pub async fn service_action(
         command_args.push("-DryRun");
     }
 
-    let execution_result = run_powershell_script(
-        &script_path_string,
-        &command_args,
-        false,
-    )?;
+    let execution_result = run_powershell_script(&script_path_string, &command_args, false)?;
 
     if !execution_result.success {
         return Err(AppError::process(format!(
@@ -799,7 +857,8 @@ pub async fn apply_sync_theme(
         command_args.push(sandbox_dir.to_str().unwrap_or(""));
     }
 
-    let is_rootless = no_admin.unwrap_or(false) || state.sandbox.is_sandboxed || !is_process_elevated();
+    let is_rootless =
+        no_admin.unwrap_or(false) || state.sandbox.is_sandboxed || !is_process_elevated();
     if is_rootless {
         if let Ok(content) = fs::read_to_string(&script_path) {
             if content.contains("NoAdmin") {
@@ -865,7 +924,11 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
     if backup_root_dir.exists() {
         if let Ok(dir_entries) = fs::read_dir(&backup_root_dir) {
             for entry in dir_entries.flatten() {
-                if entry.file_type().map(|file_type| file_type.is_dir()).unwrap_or(false) {
+                if entry
+                    .file_type()
+                    .map(|file_type| file_type.is_dir())
+                    .unwrap_or(false)
+                {
                     let snapshot_timestamp = entry.file_name().to_string_lossy().to_string();
                     let snapshot_directory_path = entry.path();
                     let mut archived_files = Vec::new();
@@ -873,7 +936,9 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
                     let manifest_path = snapshot_directory_path.join("manifest.json");
                     if manifest_path.exists() {
                         if let Ok(content) = read_file_string(&manifest_path) {
-                            if let Ok(manifest_val) = serde_json::from_str::<serde_json::Value>(&content) {
+                            if let Ok(manifest_val) =
+                                serde_json::from_str::<serde_json::Value>(&content)
+                            {
                                 let backups_val = manifest_val
                                     .get("Backups")
                                     .or_else(|| manifest_val.get("backups"))
@@ -882,8 +947,14 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
                                 if let Some(val) = backups_val {
                                     if let Some(arr) = val.as_array() {
                                         for item in arr {
-                                            let orig = item.get("Original").or_else(|| item.get("original")).and_then(|v| v.as_str());
-                                            let bkp = item.get("Backup").or_else(|| item.get("backup")).and_then(|v| v.as_str());
+                                            let orig = item
+                                                .get("Original")
+                                                .or_else(|| item.get("original"))
+                                                .and_then(|v| v.as_str());
+                                            let bkp = item
+                                                .get("Backup")
+                                                .or_else(|| item.get("backup"))
+                                                .and_then(|v| v.as_str());
                                             if let (Some(o), Some(b)) = (orig, bkp) {
                                                 archived_files.push(BackupEntry {
                                                     original: o.to_string(),
@@ -892,8 +963,14 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
                                             }
                                         }
                                     } else if let Some(item) = val.as_object() {
-                                        let orig = item.get("Original").or_else(|| item.get("original")).and_then(|v| v.as_str());
-                                        let bkp = item.get("Backup").or_else(|| item.get("backup")).and_then(|v| v.as_str());
+                                        let orig = item
+                                            .get("Original")
+                                            .or_else(|| item.get("original"))
+                                            .and_then(|v| v.as_str());
+                                        let bkp = item
+                                            .get("Backup")
+                                            .or_else(|| item.get("backup"))
+                                            .and_then(|v| v.as_str());
                                         if let (Some(o), Some(b)) = (orig, bkp) {
                                             archived_files.push(BackupEntry {
                                                 original: o.to_string(),
@@ -912,7 +989,8 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
                                 if subentry.file_name() == "manifest.json" {
                                     continue;
                                 }
-                                let file_path_string = subentry.path().to_string_lossy().to_string();
+                                let file_path_string =
+                                    subentry.path().to_string_lossy().to_string();
                                 archived_files.push(BackupEntry {
                                     original: subentry.file_name().to_string_lossy().to_string(),
                                     backup: file_path_string,
@@ -956,17 +1034,16 @@ pub async fn get_backups(state: State<'_, AppState>) -> Result<Vec<BackupSnapsho
 /// Returns [`AppError::SandboxViolation`] if the timestamp or paths contain traversal tokens.
 /// Returns [`AppError::IoError`] if snapshot directory or files are missing or unreadable.
 #[tauri::command]
-pub async fn restore_backup(
-    state: State<'_, AppState>,
-    timestamp: String,
-) -> Result<(), AppError> {
+pub async fn restore_backup(state: State<'_, AppState>, timestamp: String) -> Result<(), AppError> {
     let trimmed = timestamp.trim();
     if trimmed.is_empty()
         || trimmed.contains("..")
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains('\0')
-        || !trimmed.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
     {
         return Err(AppError::sandbox(format!(
             "Path traversal or invalid characters in backup timestamp rejected: '{}'",
@@ -989,7 +1066,10 @@ pub async fn restore_backup(
     validate_safe_path(&target_snapshot_dir, &allowed)?;
 
     if !target_snapshot_dir.exists() {
-        return Err(AppError::io(format!("Backup snapshot {} does not exist", timestamp)));
+        return Err(AppError::io(format!(
+            "Backup snapshot {} does not exist",
+            timestamp
+        )));
     }
 
     let manifest_path = target_snapshot_dir.join("manifest.json");
@@ -1008,15 +1088,27 @@ pub async fn restore_backup(
         if let Some(val) = backups_val {
             if let Some(arr) = val.as_array() {
                 for item in arr {
-                    let orig = item.get("Original").or_else(|| item.get("original")).and_then(|v| v.as_str());
-                    let bkp = item.get("Backup").or_else(|| item.get("backup")).and_then(|v| v.as_str());
+                    let orig = item
+                        .get("Original")
+                        .or_else(|| item.get("original"))
+                        .and_then(|v| v.as_str());
+                    let bkp = item
+                        .get("Backup")
+                        .or_else(|| item.get("backup"))
+                        .and_then(|v| v.as_str());
                     if let (Some(o), Some(b)) = (orig, bkp) {
                         manifest_entries.push((o.to_string(), b.to_string()));
                     }
                 }
             } else if let Some(item) = val.as_object() {
-                let orig = item.get("Original").or_else(|| item.get("original")).and_then(|v| v.as_str());
-                let bkp = item.get("Backup").or_else(|| item.get("backup")).and_then(|v| v.as_str());
+                let orig = item
+                    .get("Original")
+                    .or_else(|| item.get("original"))
+                    .and_then(|v| v.as_str());
+                let bkp = item
+                    .get("Backup")
+                    .or_else(|| item.get("backup"))
+                    .and_then(|v| v.as_str());
                 if let (Some(o), Some(b)) = (orig, bkp) {
                     manifest_entries.push((o.to_string(), b.to_string()));
                 }
@@ -1025,8 +1117,10 @@ pub async fn restore_backup(
 
         for (orig_path_str, backup_file_str) in manifest_entries {
             // Guard against traversal tokens inside backup manifest entries
-            if orig_path_str.contains("..") || orig_path_str.contains('\0')
-                || backup_file_str.contains("..") || backup_file_str.contains('\0')
+            if orig_path_str.contains("..")
+                || orig_path_str.contains('\0')
+                || backup_file_str.contains("..")
+                || backup_file_str.contains('\0')
             {
                 return Err(AppError::sandbox(format!(
                     "Path traversal detected in backup manifest entry: '{}' / '{}'",
@@ -1080,7 +1174,11 @@ pub async fn restore_backup(
                 }
 
                 let destination_file_path = state.resolve_path(
-                    &state.repo_root.join("configs").join("komorebi").join(&destination_filename),
+                    &state
+                        .repo_root
+                        .join("configs")
+                        .join("komorebi")
+                        .join(&destination_filename),
                 );
                 validate_safe_path(&destination_file_path, &allowed)?;
 
@@ -1108,7 +1206,11 @@ pub async fn restore_backup(
 pub async fn get_sandbox_state(state: State<'_, AppState>) -> Result<SandboxInfo, AppError> {
     Ok(SandboxInfo {
         is_sandboxed: state.sandbox.is_sandboxed,
-        sandbox_path: state.sandbox.sandbox_path.as_ref().map(|path| path.to_string_lossy().to_string()),
+        sandbox_path: state
+            .sandbox
+            .sandbox_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string()),
         live_working_dir: state.sandbox.live_working_dir.to_string_lossy().to_string(),
     })
 }

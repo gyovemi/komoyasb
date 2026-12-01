@@ -3,9 +3,9 @@
 //! Provides transactional management of Flow Launcher appearance and hotkeys,
 //! as well as query and control mechanisms for Windhawk C++ engine mods.
 
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::State;
-use serde::{Deserialize, Serialize};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -67,7 +67,11 @@ pub struct WindhawkModStatus {
 
 /// Resolves the filesystem path to Flow Launcher `flow_settings.json`.
 fn get_flow_settings_path(state: &AppState) -> PathBuf {
-    let repo_path = state.repo_root.join("configs").join("shell").join("flow_settings.json");
+    let repo_path = state
+        .repo_root
+        .join("configs")
+        .join("shell")
+        .join("flow_settings.json");
     state.resolve_path(&repo_path)
 }
 
@@ -88,7 +92,16 @@ fn get_flow_settings_path(state: &AppState) -> PathBuf {
 /// Returns [`AppError::ParseError`] if JSON parsing fails.
 #[tauri::command]
 pub async fn load_flow_settings(state: State<'_, AppState>) -> Result<FlowSettings, AppError> {
-    let target_path = get_flow_settings_path(&state);
+    let shadow_path = get_flow_settings_path(&state);
+    let target_path = if shadow_path.exists() || !state.sandbox.is_sandboxed {
+        shadow_path
+    } else {
+        state
+            .repo_root
+            .join("configs")
+            .join("shell")
+            .join("flow_settings.json")
+    };
     let file_content = read_file_string(&target_path)?;
     Ok(serde_json::from_str::<FlowSettings>(&file_content)?)
 }
@@ -133,8 +146,13 @@ pub async fn save_flow_settings(
 /// * `Ok(Vec<WindhawkModStatus>)` - List of configured Windhawk mods and their loaded state.
 /// * `Err(AppError)` - If script execution encounters an unrecoverable fault.
 #[tauri::command]
-pub async fn get_windhawk_mods(state: State<'_, AppState>) -> Result<Vec<WindhawkModStatus>, AppError> {
-    let script_path = state.repo_root.join("scripts").join("apply-windhawk-mods.ps1");
+pub async fn get_windhawk_mods(
+    state: State<'_, AppState>,
+) -> Result<Vec<WindhawkModStatus>, AppError> {
+    let script_path = state
+        .repo_root
+        .join("scripts")
+        .join("apply-windhawk-mods.ps1");
     let script_path_string = script_path.to_string_lossy().to_string();
 
     let configured_mods = vec![
@@ -155,7 +173,8 @@ pub async fn get_windhawk_mods(state: State<'_, AppState>) -> Result<Vec<Windhaw
         WindhawkModStatus {
             id: "notification-styling".to_string(),
             name: "Windows 11 Notification Toast Styling".to_string(),
-            description: "Customizes corner radius, border, and position for toast notifications".to_string(),
+            description: "Customizes corner radius, border, and position for toast notifications"
+                .to_string(),
             source_file: "configs/shell/windhawk/notification-styling.wh.cpp".to_string(),
             is_loaded: true,
         },
@@ -194,7 +213,10 @@ pub async fn set_windhawk_mod_state(
 ) -> Result<(), AppError> {
     validate_mod_id(&mod_id)?;
 
-    let script_path = state.repo_root.join("scripts").join("apply-windhawk-mods.ps1");
+    let script_path = state
+        .repo_root
+        .join("scripts")
+        .join("apply-windhawk-mods.ps1");
     let script_path_string = script_path.to_string_lossy().to_string();
 
     let action_verb = if enabled { "Load" } else { "Unload" };
@@ -205,7 +227,10 @@ pub async fn set_windhawk_mod_state(
     )?;
 
     if !execution_result.success {
-        return Err(AppError::process(format!("Windhawk mod script failed: {}", execution_result.stderr)));
+        return Err(AppError::process(format!(
+            "Windhawk mod script failed: {}",
+            execution_result.stderr
+        )));
     }
 
     Ok(())

@@ -32,7 +32,7 @@
 .NOTES
     Part of the komoyasb desktop automation suite.
 #>
-[CmdletBinding(SupportsShouldProcess = $true)]
+[CmdletBinding(SupportsShouldProcess = $true, PositionalBinding = $false)]
 param(
     [Parameter(Mandatory = $false)]
     [string]$BackupDir = "",
@@ -60,7 +60,31 @@ if ($PSBoundParameters.ContainsKey('WhatIf') -or $DryRun) {
     $DryRun = $true
 }
 
-$coreHelpersDir = Join-Path $PSScriptRoot "scripts\lib"
+$cmdPath = if ($MyInvocation -and $MyInvocation.MyCommand -and ($MyInvocation.MyCommand.PSObject.Properties['Path'])) { $MyInvocation.MyCommand.Path } else { $null }
+$scriptDir = if ($PSScriptRoot) {
+    $PSScriptRoot
+} elseif ($cmdPath) {
+    Split-Path -Parent $cmdPath
+} elseif (Get-Command "Get-WorkspaceRoot" -ErrorAction SilentlyContinue) {
+    Get-WorkspaceRoot
+} else {
+    $fallbackCandidates = @(
+        (Join-Path $env:LOCALAPPDATA "komoyasb"),
+        (Get-Location).Path
+    )
+    $resolvedDir = $null
+    foreach ($cand in $fallbackCandidates) {
+        try {
+            if ($cand -and (Test-Path -LiteralPath (Join-Path $cand "scripts\lib\Environment.psm1") -ErrorAction SilentlyContinue)) {
+                $resolvedDir = $cand
+                break
+            }
+        } catch {}
+    }
+    if ($resolvedDir) { $resolvedDir } else { (Get-Location).Path }
+}
+
+$coreHelpersDir = Join-Path $scriptDir "scripts\lib"
 Import-Module (Join-Path $coreHelpersDir "Environment.psm1") -Force
 
 # Privilege resolution:
@@ -118,7 +142,7 @@ if (Test-Path -LiteralPath $windhawkScript) {
 
 # Helper to clean up deployed runtime files
 function Remove-ManagedRuntimeFiles {
-    [CmdletBinding(SupportsShouldProcess = $true)]
+    [CmdletBinding(SupportsShouldProcess = $true, PositionalBinding = $false)]
     param([switch]$DryRun)
 
     Write-Host "Cleaning up runtime files deployed by komoyasb..."
@@ -163,6 +187,35 @@ function Remove-ManagedRuntimeFiles {
     }
 }
 
+# Helper to verify that a candidate path is equal to or strictly inside a root directory
+function Test-PathWithinRoot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Root
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or [string]::IsNullOrWhiteSpace($Root)) {
+        return $false
+    }
+
+    try {
+        $sep = [System.IO.Path]::DirectorySeparatorChar.ToString()
+        $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd([char[]]@('\', '/'))
+        $fullRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\', '/'))
+        if ($fullPath.Equals($fullRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+        return $fullPath.StartsWith(($fullRoot + $sep), [System.StringComparison]::OrdinalIgnoreCase)
+    }
+    catch {
+        return $false
+    }
+}
+
 # 3. Locate and Restore Backups
 Write-Host "`n[3/4] Restoring Original User Configurations..."
 $selectedBackupDir = $BackupDir
@@ -189,11 +242,9 @@ if ($selectedBackupDir) {
     $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData) }
     $allowedRoots = @($workspaceRoot, $userProfile, $appData, $localAppData, [System.IO.Path]::GetTempPath())
 
-    $canonicalSelected = [System.IO.Path]::GetFullPath($selectedBackupDir)
     $isAllowed = $false
     foreach ($r in $allowedRoots) {
-        $canRoot = [System.IO.Path]::GetFullPath($r)
-        if ($canonicalSelected.StartsWith($canRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (Test-PathWithinRoot -Path $selectedBackupDir -Root $r) {
             $isAllowed = $true
             break
         }
@@ -224,9 +275,17 @@ if ($selectedBackupDir) {
 
     if ($manifest -and $manifest.PSObject.Properties['Backups'] -and $null -ne $manifest.Backups) {
         $backupEntries = @($manifest.Backups)
-        if ($backupEntries.Count -gt 0) {
+        if (@($backupEntries).Count -gt 0) {
             Write-Host "Restoring backups from timestamp: $($manifest.Timestamp) ($effectiveBackupDir)"
             $restoredAny = $false
+
+            $allowedRestoreRoots = @(
+                (Join-Path $userProfile ".config\komorebi"),
+                (Join-Path $userProfile ".config\yasb"),
+                (Join-Path $userProfile ".config\whkdrc"),
+                (Join-Path $appData "FlowLauncher"),
+                (Join-Path $workspaceRoot "themes")
+            )
 
             foreach ($entry in $backupEntries) {
                 $origPath = $entry.Original
@@ -238,6 +297,26 @@ if ($selectedBackupDir) {
                 if ($origPath -match '\.\.[/\\]' -or $origPath -match '[/\\]\.\.' -or
                     $backupFile -match '\.\.[/\\]' -or $backupFile -match '[/\\]\.\.') {
                     Write-Warning "Skipping suspicious backup entry containing path traversal: '$origPath' / '$backupFile'"
+                    continue
+                }
+
+                # Guard that Backup stays strictly within selectedBackupDir and Original stays in allowed config directories
+                if (-not [System.IO.Path]::IsPathRooted($backupFile) -or -not (Test-PathWithinRoot -Path $backupFile -Root $selectedBackupDir)) {
+                    Write-Warning "Skipping backup entry with source outside selected backup directory: '$backupFile'"
+                    continue
+                }
+
+                $isOrigAllowed = $false
+                if ([System.IO.Path]::IsPathRooted($origPath)) {
+                    foreach ($allowedRoot in $allowedRestoreRoots) {
+                        if (Test-PathWithinRoot -Path $origPath -Root $allowedRoot) {
+                            $isOrigAllowed = $true
+                            break
+                        }
+                    }
+                }
+                if (-not $isOrigAllowed) {
+                    Write-Warning "Skipping backup entry with Original path outside allowed config directories: '$origPath'"
                     continue
                 }
 
