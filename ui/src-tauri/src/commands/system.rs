@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, State, Window};
@@ -17,7 +17,32 @@ use crate::state::AppState;
 use crate::utils::atomic_write::{atomic_write_file, read_file_string};
 use crate::utils::process::run_powershell_script;
 use crate::utils::sandbox::SandboxContext;
-use crate::utils::validator::{get_default_allowed_roots, validate_safe_name, validate_safe_path};
+use crate::utils::validator::{
+    get_default_allowed_roots, validate_safe_name, validate_safe_path, validate_service_name,
+};
+
+/// Converts a filesystem path to a strict UTF-8 `&str`, rejecting non-UTF-8 paths.
+fn path_to_utf8_str<'a>(path: &'a Path, label: &str) -> Result<&'a str, AppError> {
+    path.to_str().ok_or_else(|| {
+        AppError::validation(format!(
+            "{} path contains invalid UTF-8: '{}'",
+            label,
+            path.display()
+        ))
+    })
+}
+
+/// Checks whether a path contains parent directory traversal or UNC/device prefixes.
+fn has_disallowed_manifest_components(path: &Path) -> bool {
+    path.components().any(|component| match component {
+        Component::ParentDir => true,
+        Component::Prefix(prefix) => matches!(
+            prefix.kind(),
+            Prefix::UNC(_, _) | Prefix::VerbatimUNC(_, _) | Prefix::DeviceNS(_)
+        ),
+        _ => false,
+    })
+}
 
 /// Snapshot metadata describing sandbox virtualization status.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -444,8 +469,12 @@ pub async fn run_install_provisioning(
     theme: Option<String>,
     no_admin: Option<bool>,
 ) -> Result<ProvisioningResult, AppError> {
+    if let Some(ref theme_name) = theme {
+        validate_safe_name(theme_name)?;
+    }
+
     let script_path = state.repo_root.join("install.ps1");
-    let script_path_string = script_path.to_string_lossy().to_string();
+    let script_path_string = path_to_utf8_str(&script_path, "Install script")?.to_string();
 
     let mut command_args = vec![
         "-NoProfile".to_string(),
@@ -462,19 +491,19 @@ pub async fn run_install_provisioning(
         command_args.push("-NoAdmin".to_string());
     }
 
-    let shadow_root_path = if dry_run || state.sandbox.is_sandboxed {
+    let _shadow_guard = if dry_run || state.sandbox.is_sandboxed {
         command_args.push("-DryRun".to_string());
         if let Some(ref sandbox_dir) = state.sandbox.sandbox_path {
+            let sandbox_str = path_to_utf8_str(sandbox_dir, "SandboxRoot")?;
             command_args.push("-SandboxRoot".to_string());
-            command_args.push(sandbox_dir.to_string_lossy().to_string());
+            command_args.push(sandbox_str.to_string());
             None
         } else {
-            let temp_shadow = SandboxContext::create_temp_shadow_root().ok();
-            if let Some(ref temp_root) = temp_shadow {
-                command_args.push("-SandboxRoot".to_string());
-                command_args.push(temp_root.to_string_lossy().to_string());
-            }
-            temp_shadow
+            let guard = SandboxContext::create_temp_shadow_guard()?;
+            let temp_str = path_to_utf8_str(guard.path(), "SandboxRoot")?;
+            command_args.push("-SandboxRoot".to_string());
+            command_args.push(temp_str.to_string());
+            Some(guard)
         }
     } else {
         None
@@ -550,9 +579,6 @@ pub async fn run_install_provisioning(
                 if start_time.elapsed() >= PROVISIONING_TIMEOUT {
                     let _ = child_process.kill();
                     let _ = child_process.wait();
-                    if let Some(temporary_shadow_dir) = shadow_root_path {
-                        let _ = fs::remove_dir_all(temporary_shadow_dir);
-                    }
                     return Err(AppError::process(format!(
                         "Installation provisioning timed out after {}s",
                         PROVISIONING_TIMEOUT.as_secs()
@@ -563,9 +589,6 @@ pub async fn run_install_provisioning(
             Err(e) => {
                 let _ = child_process.kill();
                 let _ = child_process.wait();
-                if let Some(temporary_shadow_dir) = shadow_root_path {
-                    let _ = fs::remove_dir_all(temporary_shadow_dir);
-                }
                 return Err(AppError::process(format!(
                     "Failed waiting for child process: {}",
                     e
@@ -578,11 +601,6 @@ pub async fn run_install_provisioning(
     let captured_stderr = stderr_task.await.unwrap_or_default();
 
     let combined_log = format!("{}\n{}", captured_stdout, captured_stderr);
-
-    // Clean up temporary shadow root if one was allocated and retention was not requested
-    if let Some(temporary_shadow_dir) = shadow_root_path {
-        let _ = fs::remove_dir_all(temporary_shadow_dir);
-    }
 
     Ok(ProvisioningResult {
         success: process_status.success(),
@@ -617,17 +635,26 @@ pub async fn execute_full_dryrun(
     theme: Option<String>,
     keep_sandbox: Option<bool>,
 ) -> Result<ExecutionLedger, AppError> {
-    let script_path = state.repo_root.join("install.ps1");
-    let script_path_string = script_path.to_string_lossy().to_string();
+    if let Some(ref target_theme) = theme {
+        validate_safe_name(target_theme)?;
+    }
 
-    let shadow_root_dir = match &state.sandbox.sandbox_path {
-        Some(existing_sandbox) => existing_sandbox.clone(),
-        None => SandboxContext::create_temp_shadow_root()?,
+    let script_path = state.repo_root.join("install.ps1");
+    let script_path_string = path_to_utf8_str(&script_path, "Install script")?.to_string();
+
+    let should_keep_sandbox = keep_sandbox.unwrap_or(false);
+    let (shadow_root_dir, temp_guard) = match &state.sandbox.sandbox_path {
+        Some(existing_sandbox) => (existing_sandbox.clone(), None),
+        None => {
+            let guard = SandboxContext::create_temp_shadow_guard()?;
+            let path = guard.path().to_path_buf();
+            (path, Some(guard))
+        }
     };
 
     let ledger_file_path = shadow_root_dir.join("ledger.json");
-    let ledger_path_string = ledger_file_path.to_string_lossy().to_string();
-    let shadow_root_string = shadow_root_dir.to_string_lossy().to_string();
+    let ledger_path_string = path_to_utf8_str(&ledger_file_path, "LedgerPath")?.to_string();
+    let shadow_root_string = path_to_utf8_str(&shadow_root_dir, "SandboxRoot")?.to_string();
 
     let mut command_args = vec![
         "-NoProfile".to_string(),
@@ -648,7 +675,6 @@ pub async fn execute_full_dryrun(
         command_args.push("-NoAdmin".to_string());
     }
 
-    let should_keep_sandbox = keep_sandbox.unwrap_or(false);
     if should_keep_sandbox {
         command_args.push("-KeepSandbox".to_string());
     }
@@ -675,8 +701,10 @@ pub async fn execute_full_dryrun(
     let ledger_file_content = read_file_string(&resolved_ledger_path)?;
     let parsed_ledger: ExecutionLedger = serde_json::from_str(&ledger_file_content)?;
 
-    if !should_keep_sandbox && state.sandbox.sandbox_path.is_none() {
-        let _ = fs::remove_dir_all(&shadow_root_dir);
+    if should_keep_sandbox {
+        if let Some(guard) = temp_guard {
+            let _ = guard.keep();
+        }
     }
 
     Ok(parsed_ledger)
@@ -791,9 +819,10 @@ pub async fn service_action(
     name: String,
     action: ServiceControlAction,
 ) -> Result<(), AppError> {
-    validate_safe_name(&name)?;
+    let service_name = name.trim();
+    validate_service_name(service_name)?;
     let script_path = state.repo_root.join("scripts").join("watchdog.ps1");
-    let script_path_string = script_path.to_string_lossy().to_string();
+    let script_path_string = path_to_utf8_str(&script_path, "Watchdog script")?;
 
     let action_verb = match action {
         ServiceControlAction::Start => "Start",
@@ -801,17 +830,16 @@ pub async fn service_action(
         ServiceControlAction::Restart => "Restart",
     };
 
-    let mut command_args = vec!["-Action", action_verb];
-    let service_name = name.trim();
-    if !service_name.is_empty() {
-        command_args.push("-Service");
-        command_args.push(service_name);
-    }
+    let mut command_args = vec!["-Action", action_verb, "-Service", service_name];
     if state.sandbox.is_sandboxed {
         command_args.push("-DryRun");
     }
 
-    let execution_result = run_powershell_script(&script_path_string, &command_args, false)?;
+    let execution_result = run_powershell_script(
+        script_path_string,
+        &command_args,
+        state.sandbox.is_sandboxed,
+    )?;
 
     if !execution_result.success {
         return Err(AppError::process(format!(
@@ -845,16 +873,34 @@ pub async fn apply_sync_theme(
     no_admin: Option<bool>,
 ) -> Result<ApplyResult, AppError> {
     let script_path = state.repo_root.join("scripts").join("sync-theme.ps1");
-    let script_path_string = script_path.to_string_lossy().to_string();
+    let script_path_string = path_to_utf8_str(&script_path, "Sync theme script")?;
+
+    let active_theme = crate::commands::theme::get_active_theme_name(state.clone())
+        .await
+        .unwrap_or_else(|_| "Tokyo Night Dark".to_string());
+    validate_safe_name(&active_theme)?;
 
     let mut command_args = Vec::new();
     let is_dry_run = dry_run || state.sandbox.is_sandboxed;
-    if is_dry_run {
+    let temp_shadow_guard = if is_dry_run {
         command_args.push("-DryRun");
-    }
+        if state.sandbox.sandbox_path.is_none() {
+            Some(SandboxContext::create_temp_shadow_guard()?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
     if let Some(ref sandbox_dir) = state.sandbox.sandbox_path {
+        let sandbox_str = path_to_utf8_str(sandbox_dir, "SandboxRoot")?;
         command_args.push("-SandboxRoot");
-        command_args.push(sandbox_dir.to_str().unwrap_or(""));
+        command_args.push(sandbox_str);
+    } else if let Some(ref guard) = temp_shadow_guard {
+        let sandbox_str = path_to_utf8_str(guard.path(), "SandboxRoot")?;
+        command_args.push("-SandboxRoot");
+        command_args.push(sandbox_str);
     }
 
     let is_rootless =
@@ -867,13 +913,14 @@ pub async fn apply_sync_theme(
         }
     }
 
-    let active_theme = crate::commands::theme::get_active_theme_name(state.clone())
-        .await
-        .unwrap_or_else(|_| "Tokyo Night Dark".to_string());
     command_args.push("-Theme");
     command_args.push(&active_theme);
 
-    let execution_result = run_powershell_script(&script_path_string, &command_args, false)?;
+    let execution_result = run_powershell_script(
+        script_path_string,
+        &command_args,
+        state.sandbox.is_sandboxed,
+    )?;
 
     let rendered_files = vec![
         "configs/komorebi/komorebi.json".to_string(),
@@ -1063,7 +1110,7 @@ pub async fn restore_backup(state: State<'_, AppState>, timestamp: String) -> Re
 
     let target_snapshot_dir = backup_root_dir.join(trimmed);
     let allowed = get_default_allowed_roots(&state.repo_root);
-    validate_safe_path(&target_snapshot_dir, &allowed)?;
+    let target_snapshot_dir = validate_safe_path(&target_snapshot_dir, &allowed)?;
 
     if !target_snapshot_dir.exists() {
         return Err(AppError::io(format!(
@@ -1116,20 +1163,23 @@ pub async fn restore_backup(state: State<'_, AppState>, timestamp: String) -> Re
         }
 
         for (orig_path_str, backup_file_str) in manifest_entries {
-            // Guard against traversal tokens inside backup manifest entries
+            // Guard against traversal tokens, null bytes, and UNC/device prefixes inside manifest entries
+            let original_target = PathBuf::from(&orig_path_str);
+            let direct_backup = PathBuf::from(&backup_file_str);
             if orig_path_str.contains("..")
                 || orig_path_str.contains('\0')
                 || backup_file_str.contains("..")
                 || backup_file_str.contains('\0')
+                || has_disallowed_manifest_components(&original_target)
+                || has_disallowed_manifest_components(&direct_backup)
             {
                 return Err(AppError::sandbox(format!(
-                    "Path traversal detected in backup manifest entry: '{}' / '{}'",
+                    "Path traversal or disallowed prefix detected in backup manifest entry: '{}' / '{}'",
                     orig_path_str, backup_file_str
                 )));
             }
 
-            // Locate backup source file on disk
-            let direct_backup = PathBuf::from(&backup_file_str);
+            // Locate backup source file on disk and strictly confine it within target_snapshot_dir
             let backup_source_path = if direct_backup.is_absolute() && direct_backup.exists() {
                 direct_backup
             } else {
@@ -1142,7 +1192,10 @@ pub async fn restore_backup(state: State<'_, AppState>, timestamp: String) -> Re
                 }
             };
 
-            validate_safe_path(&backup_source_path, &allowed)?;
+            validate_safe_path(
+                &backup_source_path,
+                std::slice::from_ref(&target_snapshot_dir),
+            )?;
             if !backup_source_path.exists() {
                 return Err(AppError::io(format!(
                     "Backup file '{}' does not exist in snapshot {}",
@@ -1151,7 +1204,6 @@ pub async fn restore_backup(state: State<'_, AppState>, timestamp: String) -> Re
             }
 
             // Restore to the original destination (respecting sandbox redirection)
-            let original_target = PathBuf::from(&orig_path_str);
             let destination_file_path = state.resolve_path(&original_target);
             validate_safe_path(&destination_file_path, &allowed)?;
 

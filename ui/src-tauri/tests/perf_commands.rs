@@ -154,6 +154,14 @@ async fn test_set_performance_profile_sandbox_isolation() {
     // Under sandbox isolation, live performance.json is also unchanged
     let live_perf_json = fs::read_to_string(repo.path().join("performance.json")).unwrap();
     assert!(live_perf_json.contains("\"active_profile\": \"balanced\""));
+
+    // Sandboxed mode must pass is_sandboxed=true to run_powershell_script
+    let res = apply_result.unwrap();
+    assert!(
+        res.output_log.contains("[SANDBOX SIMULATION]"),
+        "Expected sandbox simulation output, got: {}",
+        res.output_log
+    );
 }
 
 #[tokio::test]

@@ -13,7 +13,19 @@ use crate::error::AppError;
 use crate::state::AppState;
 use crate::utils::atomic_write::{atomic_write_file, read_file_string};
 use crate::utils::process::run_powershell_script;
+use crate::utils::sandbox::SandboxContext;
 use crate::utils::validator::{validate_performance_profile, ConfigFormat};
+
+/// Converts a filesystem path to a strict UTF-8 `&str`, rejecting non-UTF-8 paths.
+fn path_to_utf8_str<'a>(path: &'a std::path::Path, label: &str) -> Result<&'a str, AppError> {
+    path.to_str().ok_or_else(|| {
+        AppError::validation(format!(
+            "{} path contains invalid UTF-8: '{}'",
+            label,
+            path.display()
+        ))
+    })
+}
 
 /// Performance and animation tuning options for the Komorebi tiling engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -535,6 +547,19 @@ pub async fn set_performance_profile(
     let fallback_script = state.repo_root.join("scripts").join("sync-theme.ps1");
 
     let mut command_args = Vec::new();
+    let temp_shadow_guard = if is_dry_run && state.sandbox.sandbox_path.is_none() {
+        Some(SandboxContext::create_temp_shadow_guard()?)
+    } else {
+        None
+    };
+
+    let sandbox_root_str: Option<&str> = if let Some(ref sandbox_dir) = state.sandbox.sandbox_path {
+        Some(path_to_utf8_str(sandbox_dir, "SandboxRoot")?)
+    } else if let Some(ref guard) = temp_shadow_guard {
+        Some(path_to_utf8_str(guard.path(), "SandboxRoot")?)
+    } else {
+        None
+    };
 
     let target_script = if script_path.exists() {
         command_args.push("-Profile");
@@ -542,25 +567,26 @@ pub async fn set_performance_profile(
         if is_dry_run {
             command_args.push("-DryRun");
         }
-        if let Some(ref sandbox_dir) = state.sandbox.sandbox_path {
+        if let Some(sandbox_str) = sandbox_root_str {
             command_args.push("-SandboxRoot");
-            command_args.push(sandbox_dir.to_str().unwrap_or(""));
+            command_args.push(sandbox_str);
         }
-        script_path.to_string_lossy().to_string()
+        path_to_utf8_str(&script_path, "Performance profile script")?
     } else {
         if is_dry_run {
             command_args.push("-DryRun");
         }
-        if let Some(ref sandbox_dir) = state.sandbox.sandbox_path {
+        if let Some(sandbox_str) = sandbox_root_str {
             command_args.push("-SandboxRoot");
-            command_args.push(sandbox_dir.to_str().unwrap_or(""));
+            command_args.push(sandbox_str);
         }
         command_args.push("-PerformanceProfile");
         command_args.push(&profile);
-        fallback_script.to_string_lossy().to_string()
+        path_to_utf8_str(&fallback_script, "Fallback sync-theme script")?
     };
 
-    let execution_result = run_powershell_script(&target_script, &command_args, false)?;
+    let execution_result =
+        run_powershell_script(target_script, &command_args, state.sandbox.is_sandboxed)?;
 
     let rendered_files = vec![
         "configs/komorebi/komorebi.json".to_string(),

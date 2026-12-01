@@ -539,3 +539,184 @@ async fn test_tauri_bundle_includes_performance_json() {
         "tauri.conf.json bundle.resources must contain ../../performance.json"
     );
 }
+
+#[tokio::test]
+async fn test_restore_backup_rejects_backup_source_outside_snapshot_dir() {
+    let repo = setup_test_repo();
+    let app_state = create_test_app_state(repo.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let backup_dir = repo
+        .path()
+        .join("themes")
+        .join(".backups")
+        .join("20261123_100000");
+    fs::create_dir_all(&backup_dir).unwrap();
+
+    // Backup source exists inside repo_root (within allowed_roots) but OUTSIDE target_snapshot_dir
+    let outside_source = repo.path().join("performance.json");
+    let orig_komorebi = repo
+        .path()
+        .join("configs")
+        .join("komorebi")
+        .join("komorebi.json");
+
+    let bad_manifest = serde_json::json!({
+        "Timestamp": "20261123_100000",
+        "Backups": [
+            {
+                "Original": orig_komorebi.to_string_lossy().to_string(),
+                "Backup": outside_source.to_string_lossy().to_string()
+            }
+        ]
+    });
+    fs::write(
+        backup_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&bad_manifest).unwrap(),
+    )
+    .unwrap();
+
+    let res = restore_backup(state, "20261123_100000".to_string()).await;
+    assert!(
+        res.is_err(),
+        "Expected restore_backup to reject backup source outside target_snapshot_dir"
+    );
+    match res.unwrap_err() {
+        AppError::SandboxViolation { .. } => {}
+        other => panic!("Expected SandboxViolation, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn test_restore_backup_rejects_unc_prefix_in_manifest() {
+    let repo = setup_test_repo();
+    let app_state = create_test_app_state(repo.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let backup_dir = repo
+        .path()
+        .join("themes")
+        .join(".backups")
+        .join("20261123_100001");
+    fs::create_dir_all(&backup_dir).unwrap();
+    let safe_backup = backup_dir.join("safe.json");
+    fs::write(&safe_backup, "{}").unwrap();
+
+    let bad_manifest = serde_json::json!({
+        "Timestamp": "20261123_100001",
+        "Backups": [
+            {
+                "Original": "\\\\attacker\\share\\evil.json",
+                "Backup": safe_backup.to_string_lossy().to_string()
+            }
+        ]
+    });
+    fs::write(
+        backup_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&bad_manifest).unwrap(),
+    )
+    .unwrap();
+
+    let res = restore_backup(state, "20261123_100001".to_string()).await;
+    assert!(
+        res.is_err(),
+        "Expected restore_backup to reject UNC prefix in manifest"
+    );
+    match res.unwrap_err() {
+        AppError::SandboxViolation { .. } => {}
+        other => panic!("Expected SandboxViolation, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn test_service_action_rejects_flag_injection_and_unknown_services() {
+    let repo = setup_test_repo();
+    let sandbox = tempfile::tempdir().unwrap();
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    for bad_svc in ["-Force", ".", "explorer", "", "komorebi;calc.exe"] {
+        let res = service_action(
+            state.clone(),
+            bad_svc.to_string(),
+            ServiceControlAction::Restart,
+        )
+        .await;
+        assert!(
+            res.is_err(),
+            "Expected service_action to reject '{}'",
+            bad_svc
+        );
+        match res.unwrap_err() {
+            AppError::ValidationFailed { .. } => {}
+            other => panic!(
+                "Expected ValidationFailed for '{}', got {:?}",
+                bad_svc, other
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_execute_full_dryrun_rejects_invalid_theme_name() {
+    let repo = setup_test_repo();
+    let sandbox = tempfile::tempdir().unwrap();
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    for bad_theme in ["-Force", ".hidden", "dark;calc.exe"] {
+        let res =
+            execute_full_dryrun(state.clone(), Some(bad_theme.to_string()), Some(false)).await;
+        assert!(
+            res.is_err(),
+            "Expected execute_full_dryrun to reject theme '{}'",
+            bad_theme
+        );
+        match res.unwrap_err() {
+            AppError::ValidationFailed { .. } | AppError::SandboxViolation { .. } => {}
+            other => panic!(
+                "Expected ValidationFailed/SandboxViolation for '{}', got {:?}",
+                bad_theme, other
+            ),
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_apply_sync_theme_rejects_invalid_current_theme() {
+    let repo = setup_test_repo();
+    fs::write(repo.path().join("themes").join(".current_theme"), "-Force").unwrap();
+    let app_state = create_test_app_state(repo.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let res = apply_sync_theme(state, true, None).await;
+    assert!(
+        res.is_err(),
+        "Expected apply_sync_theme to reject invalid .current_theme"
+    );
+    match res.unwrap_err() {
+        AppError::ValidationFailed { .. } => {}
+        other => panic!("Expected ValidationFailed, got {:?}", other),
+    }
+}
+
+#[tokio::test]
+async fn test_apply_sync_theme_sandboxed_simulates_without_spawning_powershell() {
+    let repo = setup_test_repo();
+    let sandbox = tempfile::tempdir().unwrap();
+    let app_state =
+        create_sandboxed_test_app_state(repo.path().to_path_buf(), sandbox.path().to_path_buf());
+    let state = mock_state(&app_state);
+
+    let res = apply_sync_theme(state, false, None)
+        .await
+        .expect("apply_sync_theme sandboxed failed");
+    assert!(res.success);
+    assert!(
+        res.output_log.contains("[SANDBOX SIMULATION]"),
+        "Expected sandbox simulation output, got: {}",
+        res.output_log
+    );
+}
