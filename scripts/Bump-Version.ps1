@@ -3,9 +3,10 @@
     Single-source version synchronization and release tagging utility for komoyasb.
 .DESCRIPTION
     Atomically updates version strings across all project manifests:
-    - ui/package.json ("version": "x.y.z")
+    - ui/package.json (top-level "version": "x.y.z")
     - ui/src-tauri/Cargo.toml (version = "x.y.z" under [package])
-    - ui/src-tauri/tauri.conf.json ("version": "x.y.z")
+    - ui/src-tauri/tauri.conf.json (top-level "version": "x.y.z")
+    - runner/Cargo.toml (version = "x.y.z" under [package])
     - CHANGELOG.md (transforms [Unreleased] header to [x.y.z] - YYYY-MM-DD if file exists)
     Optionally stages/commits modified manifests and creates an annotated Git release tag.
 .PARAMETER Version
@@ -16,6 +17,8 @@
     Creates an annotated Git tag 'v<Version>'.
 .PARAMETER DryRun
     Simulates modifications and Git operations without writing to disk.
+.PARAMETER RepoRoot
+    Optional explicit repository root path. Useful for isolated testing and scriptblock execution.
 .EXAMPLE
     .\scripts\Bump-Version.ps1 -Version 1.0.0 -DryRun
 .EXAMPLE
@@ -38,26 +41,98 @@ param(
     [switch]$Tag,
 
     [Parameter(Mandatory = $false)]
-    [switch]$DryRun
+    [switch]$DryRun,
+
+    [Parameter(Mandatory = $false)]
+    [string]$RepoRoot = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# Determine repository root
-$scriptDir = $PSScriptRoot
-if (Test-Path -LiteralPath (Join-Path $scriptDir "..\ui\package.json")) {
-    $repoRoot = (Resolve-Path (Join-Path $scriptDir "..")).Path
-} elseif (Test-Path -LiteralPath (Join-Path $scriptDir "ui\package.json")) {
-    $repoRoot = (Resolve-Path $scriptDir).Path
-} else {
-    $repoRoot = (Get-Location).Path
+function Update-CargoPackageVersion {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$NewVersion
+    )
+
+    $cargoRaw = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+    $lines = $cargoRaw -split "\r?\n"
+    $inPackage = $false
+    $replacedCargo = $false
+    $currentCargoVersion = "unknown"
+    $newCargoLines = @()
+    foreach ($line in $lines) {
+        if ($line -match '^\s*\[package\]\s*$') {
+            $inPackage = $true
+            $newCargoLines += $line
+            continue
+        }
+        if ($inPackage -and $line -match '^\s*\[.*\]\s*$') {
+            $inPackage = $false
+        }
+        if ($inPackage -and (-not $replacedCargo) -and $line -match '^\s*version\s*=\s*"([^"]+)"') {
+            $currentCargoVersion = $Matches[1]
+            $newCargoLines += ($line -replace 'version\s*=\s*"[^"]+"', "version = `"$NewVersion`"")
+            $replacedCargo = $true
+            continue
+        }
+        $newCargoLines += $line
+    }
+    if (-not $replacedCargo) {
+        throw "Failed to locate 'version = ...' under [package] in $FilePath"
+    }
+    return @{
+        CurrentVersion = $currentCargoVersion
+        UpdatedContent = ($newCargoLines -join [System.Environment]::NewLine)
+    }
 }
 
-$pkgJsonPath   = Join-Path $repoRoot "ui\package.json"
-$cargoTomlPath = Join-Path $repoRoot "ui\src-tauri\Cargo.toml"
-$tauriConfPath = Join-Path $repoRoot "ui\src-tauri\tauri.conf.json"
-$changelogPath = Join-Path $repoRoot "CHANGELOG.md"
+function Update-JsonTopLevelVersion {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+
+        [Parameter(Mandatory = $true)]
+        [string]$NewVersion
+    )
+
+    $raw = [System.IO.File]::ReadAllText($FilePath, [System.Text.Encoding]::UTF8)
+    $rx = [regex]::new('(?m)^([ \t]*"version"\s*:\s*)"([^"]+)"')
+    $match = $rx.Match($raw)
+    if (-not $match.Success) {
+        throw "Failed to locate top-level `"version`" property in $FilePath"
+    }
+    $currentVersion = $match.Groups[2].Value
+    $updated = $rx.Replace($raw, "`$1`"$NewVersion`"", 1)
+    return @{
+        CurrentVersion = $currentVersion
+        UpdatedContent = $updated
+    }
+}
+
+# Determine repository root
+if (-not [string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $resolvedRepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+} else {
+    $scriptDir = $PSScriptRoot
+    if ($scriptDir -and (Test-Path -LiteralPath (Join-Path $scriptDir "..\ui\package.json"))) {
+        $resolvedRepoRoot = (Resolve-Path (Join-Path $scriptDir "..")).Path
+    } elseif ($scriptDir -and (Test-Path -LiteralPath (Join-Path $scriptDir "ui\package.json"))) {
+        $resolvedRepoRoot = (Resolve-Path $scriptDir).Path
+    } else {
+        $resolvedRepoRoot = (Get-Location).Path
+    }
+}
+
+$pkgJsonPath         = Join-Path $resolvedRepoRoot "ui\package.json"
+$cargoTomlPath       = Join-Path $resolvedRepoRoot "ui\src-tauri\Cargo.toml"
+$tauriConfPath       = Join-Path $resolvedRepoRoot "ui\src-tauri\tauri.conf.json"
+$runnerCargoTomlPath = Join-Path $resolvedRepoRoot "runner\Cargo.toml"
+$changelogPath       = Join-Path $resolvedRepoRoot "CHANGELOG.md"
 
 if (-not (Test-Path -LiteralPath $pkgJsonPath)) {
     throw "Manifest not found: $pkgJsonPath"
@@ -68,53 +143,31 @@ if (-not (Test-Path -LiteralPath $cargoTomlPath)) {
 if (-not (Test-Path -LiteralPath $tauriConfPath)) {
     throw "Manifest not found: $tauriConfPath"
 }
-
-# 1. Update ui/package.json
-$pkgJsonRaw = [System.IO.File]::ReadAllText($pkgJsonPath, [System.Text.Encoding]::UTF8)
-$currentPkgVersion = "unknown"
-if ($pkgJsonRaw -match '(?m)^\s*"version"\s*:\s*"([^"]+)"') {
-    $currentPkgVersion = $Matches[1]
+if (-not (Test-Path -LiteralPath $runnerCargoTomlPath)) {
+    throw "Manifest not found: $runnerCargoTomlPath"
 }
-$newPkgJsonRaw = $pkgJsonRaw -replace '(?m)^(\s*"version"\s*:\s*)"[^"]+"', "`$1`"$Version`""
+
+# 1. Update ui/package.json (top-level "version" only)
+$pkgResult = Update-JsonTopLevelVersion -FilePath $pkgJsonPath -NewVersion $Version
+$currentPkgVersion = $pkgResult.CurrentVersion
+$newPkgJsonRaw = $pkgResult.UpdatedContent
 
 # 2. Update ui/src-tauri/Cargo.toml (only under [package])
-$cargoRaw = [System.IO.File]::ReadAllText($cargoTomlPath, [System.Text.Encoding]::UTF8)
-$lines = $cargoRaw -split "\r?\n"
-$inPackage = $false
-$replacedCargo = $false
-$currentCargoVersion = "unknown"
-$newCargoLines = @()
-foreach ($line in $lines) {
-    if ($line -match '^\s*\[package\]\s*$') {
-        $inPackage = $true
-        $newCargoLines += $line
-        continue
-    }
-    if ($inPackage -and $line -match '^\s*\[.*\]\s*$') {
-        $inPackage = $false
-    }
-    if ($inPackage -and (-not $replacedCargo) -and $line -match '^\s*version\s*=\s*"([^"]+)"') {
-        $currentCargoVersion = $Matches[1]
-        $newCargoLines += ($line -replace 'version\s*=\s*"[^"]+"', "version = `"$Version`"")
-        $replacedCargo = $true
-        continue
-    }
-    $newCargoLines += $line
-}
-if (-not $replacedCargo) {
-    throw "Failed to locate 'version = ...' under [package] in $cargoTomlPath"
-}
-$newCargoRaw = $newCargoLines -join [System.Environment]::NewLine
+$cargoResult = Update-CargoPackageVersion -FilePath $cargoTomlPath -NewVersion $Version
+$currentCargoVersion = $cargoResult.CurrentVersion
+$newCargoRaw = $cargoResult.UpdatedContent
 
-# 3. Update ui/src-tauri/tauri.conf.json
-$tauriRaw = [System.IO.File]::ReadAllText($tauriConfPath, [System.Text.Encoding]::UTF8)
-$currentTauriVersion = "unknown"
-if ($tauriRaw -match '(?m)^\s*"version"\s*:\s*"([^"]+)"') {
-    $currentTauriVersion = $Matches[1]
-}
-$newTauriRaw = $tauriRaw -replace '(?m)^(\s*"version"\s*:\s*)"[^"]+"', "`$1`"$Version`""
+# 3. Update ui/src-tauri/tauri.conf.json (top-level "version" only)
+$tauriResult = Update-JsonTopLevelVersion -FilePath $tauriConfPath -NewVersion $Version
+$currentTauriVersion = $tauriResult.CurrentVersion
+$newTauriRaw = $tauriResult.UpdatedContent
 
-# 4. Update CHANGELOG.md (if present)
+# 4. Update runner/Cargo.toml (only under [package])
+$runnerCargoResult = Update-CargoPackageVersion -FilePath $runnerCargoTomlPath -NewVersion $Version
+$currentRunnerCargoVersion = $runnerCargoResult.CurrentVersion
+$newRunnerCargoRaw = $runnerCargoResult.UpdatedContent
+
+# 5. Update CHANGELOG.md (if present)
 $changelogUpdated = $false
 $newChangelogRaw = $null
 $hasChangelog = Test-Path -LiteralPath $changelogPath
@@ -142,6 +195,7 @@ Write-Host "----------------------------------------------------------------"
 Write-Host "  ui/package.json           : $currentPkgVersion -> $Version" -ForegroundColor $(if ($currentPkgVersion -eq $Version) { "DarkGray" } else { "Yellow" })
 Write-Host "  ui/src-tauri/Cargo.toml   : $currentCargoVersion -> $Version" -ForegroundColor $(if ($currentCargoVersion -eq $Version) { "DarkGray" } else { "Yellow" })
 Write-Host "  ui/src-tauri/tauri.conf   : $currentTauriVersion -> $Version" -ForegroundColor $(if ($currentTauriVersion -eq $Version) { "DarkGray" } else { "Yellow" })
+Write-Host "  runner/Cargo.toml         : $currentRunnerCargoVersion -> $Version" -ForegroundColor $(if ($currentRunnerCargoVersion -eq $Version) { "DarkGray" } else { "Yellow" })
 if ($hasChangelog) {
     $clMsg = if ($changelogUpdated) { "Updated header for [$Version]" } else { "Already contains entry for [$Version]" }
     Write-Host "  CHANGELOG.md              : $clMsg" -ForegroundColor $(if ($changelogUpdated) { "Yellow" } else { "DarkGray" })
@@ -152,7 +206,7 @@ if ($hasChangelog) {
 if ($DryRun) {
     Write-Host "`n[DRY-RUN] Zero files modified on disk." -ForegroundColor Green
     if ($Commit) {
-        Write-Host "[DRY-RUN] Would execute: git add ui/package.json ui/src-tauri/Cargo.toml ui/src-tauri/tauri.conf.json" -ForegroundColor DarkCyan
+        Write-Host "[DRY-RUN] Would execute: git add ui/package.json ui/src-tauri/Cargo.toml ui/src-tauri/tauri.conf.json runner/Cargo.toml" -ForegroundColor DarkCyan
         if ($hasChangelog) {
             Write-Host "[DRY-RUN] Would execute: git add CHANGELOG.md" -ForegroundColor DarkCyan
         }
@@ -166,17 +220,18 @@ if ($DryRun) {
     [System.IO.File]::WriteAllText($pkgJsonPath, $newPkgJsonRaw, $utf8NoBom)
     [System.IO.File]::WriteAllText($cargoTomlPath, $newCargoRaw, $utf8NoBom)
     [System.IO.File]::WriteAllText($tauriConfPath, $newTauriRaw, $utf8NoBom)
+    [System.IO.File]::WriteAllText($runnerCargoTomlPath, $newRunnerCargoRaw, $utf8NoBom)
     if ($changelogUpdated -and ($null -ne $newChangelogRaw)) {
         [System.IO.File]::WriteAllText($changelogPath, $newChangelogRaw, $utf8NoBom)
     }
     Write-Host "`n[SUCCESS] Manifest files synchronized to $Version." -ForegroundColor Green
 
-    $hasGit = Test-Path -LiteralPath (Join-Path $repoRoot ".git")
+    $hasGit = Test-Path -LiteralPath (Join-Path $resolvedRepoRoot ".git")
     if ($Commit) {
         if ($hasGit) {
-            Push-Location $repoRoot
+            Push-Location $resolvedRepoRoot
             try {
-                & git add ui/package.json ui/src-tauri/Cargo.toml ui/src-tauri/tauri.conf.json
+                & git add ui/package.json ui/src-tauri/Cargo.toml ui/src-tauri/tauri.conf.json runner/Cargo.toml
                 if ($LASTEXITCODE -ne 0) {
                     throw "git add failed with exit code $LASTEXITCODE"
                 }
@@ -201,7 +256,7 @@ if ($DryRun) {
 
     if ($Tag) {
         if ($hasGit) {
-            Push-Location $repoRoot
+            Push-Location $resolvedRepoRoot
             try {
                 & git tag -a "v$Version" -m "Release v$Version"
                 if ($LASTEXITCODE -ne 0) {

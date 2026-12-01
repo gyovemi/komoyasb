@@ -55,6 +55,7 @@ param(
     [int]$TimeoutSeconds = 300,
 
     [Parameter(Mandatory = $false)]
+    [ValidatePattern('^[a-zA-Z0-9_.-]+$')]
     [string]$Theme = "dark",
 
     [Parameter(Mandatory = $false)]
@@ -151,7 +152,7 @@ $guestArgs = @(
     "-File C:\komoyasb-repo\scripts\sandbox\Invoke-SandboxInstall.ps1",
     "-RepoDir C:\komoyasb-repo",
     "-OutputDir C:\komoyasb-output",
-    "-Theme $Theme"
+    "-Theme `"$Theme`""
 )
 if ($NoAdmin) {
     $guestArgs += "-NoAdmin"
@@ -163,8 +164,10 @@ $guestArgString = $guestArgs -join " "
 
 $guestCommand = "powershell.exe $guestArgString"
 
+$escapedRepoRoot = [System.Security.SecurityElement]::Escape($repoRoot)
+$escapedExchangeDir = [System.Security.SecurityElement]::Escape($exchangeDir)
 $escapedCommand = [System.Security.SecurityElement]::Escape($guestCommand)
-$wsbContent = $wsbTemplate.Replace("__REPO_DIR__", $repoRoot).Replace("__LOG_DIR__", $exchangeDir).Replace("__COMMAND__", $escapedCommand)
+$wsbContent = $wsbTemplate.Replace("__REPO_DIR__", $escapedRepoRoot).Replace("__LOG_DIR__", $escapedExchangeDir).Replace("__COMMAND__", $escapedCommand)
 
 $wsbFile = Join-Path $exchangeDir "sandbox.wsb"
 Set-Content -LiteralPath $wsbFile -Value $wsbContent -Encoding UTF8
@@ -203,7 +206,7 @@ try {
             }
 
             if (-not $completed) {
-                Write-Error "Windows Sandbox execution timed out after ${TimeoutSeconds} seconds without creating completed.token."
+                Write-Warning "Windows Sandbox execution timed out after ${TimeoutSeconds} seconds without creating completed.token."
                 $exitCode = 1
             }
 
@@ -235,9 +238,11 @@ try {
                     }
                     Write-Host "================================================================`n" -ForegroundColor Cyan
 
-                    $exitCode = if ($reportObj.status -eq "PASS") { 0 } else { 1 }
+                    if ($exitCode -eq 0) {
+                        $exitCode = if ($reportObj.status -eq "PASS") { 0 } else { 1 }
+                    }
                 } catch {
-                    Write-Error "Failed to parse sandbox-report.json: $_"
+                    Write-Warning "Failed to parse sandbox-report.json: $_"
                     $exitCode = 1
                 }
             } else {
