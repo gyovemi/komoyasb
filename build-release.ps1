@@ -7,7 +7,7 @@
        - TypeScript build (tsc)
        - PowerShell syntax & AST verification across all project scripts
        - Cargo test & Rust compilation check (if cargo / rustc are present)
-    2. Tauri v2 production build (npm run tauri build -- --bundles nsis)
+    2. Tauri v2 production build (pnpm exec tauri build --bundles nsis)
     3. Artifact staging:
        - Copies generated NSIS installer (.exe) into dist/
        - Computes and writes SHA-256 checksum file
