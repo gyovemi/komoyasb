@@ -72,6 +72,8 @@ export const FloatRulesTable: React.FC<FloatRulesTableProps> = ({ rules, onChang
     if (editingIndex === idx) {
       setEditingIndex(null);
       setEditDraft(null);
+    } else if (editingIndex !== null && idx < editingIndex) {
+      setEditingIndex(editingIndex - 1);
     }
   };
 

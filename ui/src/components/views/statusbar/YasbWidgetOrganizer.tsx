@@ -191,9 +191,12 @@ const KNOWN_WIDGETS: {
 ];
 
 export const YasbWidgetOrganizer: React.FC<YasbWidgetOrganizerProps> = ({ config, onChange }) => {
+  const barNames = Object.keys(config?.bars ?? {});
   const [selectedWidget, setSelectedWidget] = useState<string>('komorebi_workspaces');
-  const [targetBarName] = useState<string>('main-bar');
+  const [selectedBarName, setSelectedBarName] = useState<string>(() => barNames[0] ?? 'main-bar');
   const [showBarSettings, setShowBarSettings] = useState<boolean>(false);
+
+  const targetBarName = barNames.includes(selectedBarName) ? selectedBarName : (barNames[0] ?? 'main-bar');
 
   const currentBar = config?.bars?.[targetBarName] || {
     enabled: true,
@@ -368,9 +371,20 @@ export const YasbWidgetOrganizer: React.FC<YasbWidgetOrganizerProps> = ({ config
           </div>
         </div>
 
-        <Button variant="outline" size="sm" onClick={() => setShowBarSettings(!showBarSettings)}>
-          {showBarSettings ? 'Hide Bar Geometry' : 'Bar Geometry & Blur'}
-        </Button>
+        <div className="flex items-center gap-2">
+          {barNames.length > 1 && (
+            <Select
+              aria-label="Target YASB Bar"
+              value={targetBarName}
+              options={barNames.map((name) => ({ value: name, label: name }))}
+              onChange={setSelectedBarName}
+              className="h-8 text-xs min-w-[140px]"
+            />
+          )}
+          <Button variant="outline" size="sm" onClick={() => setShowBarSettings(!showBarSettings)}>
+            {showBarSettings ? 'Hide Bar Geometry' : 'Bar Geometry & Blur'}
+          </Button>
+        </div>
       </div>
 
       {showBarSettings && (

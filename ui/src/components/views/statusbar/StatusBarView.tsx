@@ -40,7 +40,7 @@ export const StatusBarView: React.FC = () => {
 
   // Data states
   const [yasbConfig, setYasbConfig] = useState<YasbConfig | null>(null);
-  const [yasbCss, setYasbCss] = useState<string>('');
+  const [yasbCss, setYasbCss] = useState<string | null>(null);
   const [fluentFlyoutConfig, setFluentFlyoutConfig] = useState<FluentFlyoutConfig | null>(null);
   const [earTrumpetConfig, setEarTrumpetConfig] = useState<EarTrumpetConfig | null>(null);
 
@@ -88,7 +88,7 @@ export const StatusBarView: React.FC = () => {
       if (yasbConfig) {
         promises.push(statusBarApi.saveYasbConfig(yasbConfig));
       }
-      if (yasbCss) {
+      if (yasbCss !== null) {
         promises.push(statusBarApi.saveYasbCss(yasbCss));
       }
       if (fluentFlyoutConfig) {
@@ -224,7 +224,7 @@ export const StatusBarView: React.FC = () => {
         {/* Tab 2: YASB CSS Editor */}
         <TabsContent value="yasb-css" className="outline-none">
           <YasbCssEditor
-            css={yasbCss}
+            css={yasbCss ?? ''}
             onChange={(newCss) => {
               setYasbCss(newCss);
               setIsDirty(true);

@@ -49,6 +49,7 @@ export const FlowLauncherConfig: React.FC = () => {
   const [isSavedSuccess, setIsSavedSuccess] = React.useState<boolean>(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [isRecordingHotkey, setIsRecordingHotkey] = React.useState<boolean>(false);
+  const hotkeyInputRef = React.useRef<HTMLInputElement>(null);
 
   const fetchSettings = React.useCallback(async () => {
     setIsLoadingSettings(true);
@@ -190,6 +191,7 @@ export const FlowLauncherConfig: React.FC = () => {
               <label className="text-xs font-medium text-foreground-secondary">Global Activation Hotkey</label>
               <div className="flex gap-2">
                 <Input
+                  ref={hotkeyInputRef}
                   readOnly
                   value={flowSettings.Hotkey || 'Alt + Space'}
                   onKeyDown={handleKeyDownRecord}
@@ -201,7 +203,13 @@ export const FlowLauncherConfig: React.FC = () => {
                 <Button
                   size="sm"
                   variant={isRecordingHotkey ? 'destructive' : 'outline'}
-                  onClick={() => setIsRecordingHotkey(!isRecordingHotkey)}
+                  onClick={() => {
+                    const nextRecording = !isRecordingHotkey;
+                    setIsRecordingHotkey(nextRecording);
+                    if (nextRecording) {
+                      hotkeyInputRef.current?.focus();
+                    }
+                  }}
                   className="shrink-0 text-xs cursor-pointer"
                 >
                   {isRecordingHotkey ? 'Press keys...' : 'Record'}
