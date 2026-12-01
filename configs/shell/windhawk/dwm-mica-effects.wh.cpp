@@ -104,6 +104,8 @@ void ApplyDwmStyling(HWND hwnd) {
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
 }
 
+static HWINEVENTHOOK g_hWinEventHook = NULL;
+
 /**
  * EnumWindows callback to propagate DWM styling across all existing top-level windows.
  *
@@ -114,6 +116,41 @@ void ApplyDwmStyling(HWND hwnd) {
 static BOOL CALLBACK EnumWindowsCallback(HWND hwnd, LPARAM lParam) {
     ApplyDwmStyling(hwnd);
     return TRUE;
+}
+
+/**
+ * Restores default DWM attributes on a top-level window during mod unload.
+ */
+static BOOL CALLBACK RestoreDwmCallback(HWND hwnd, LPARAM lParam) {
+    if (!IsWindow(hwnd) || !IsWindowVisible(hwnd)) return TRUE;
+
+    int defaultBackdrop = 0; // DWMSBT_AUTO (system default)
+    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &defaultBackdrop, sizeof(defaultBackdrop));
+
+    int defaultCornerPref = 0; // DWMWCP_DEFAULT (system default)
+    DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &defaultCornerPref, sizeof(defaultCornerPref));
+
+    return TRUE;
+}
+
+/**
+ * WinEvent callback to apply DWM styling to newly created or shown top-level windows.
+ */
+static void CALLBACK DwmWinEventProc(
+    HWINEVENTHOOK hWinEventHook,
+    DWORD event,
+    HWND hwnd,
+    LONG idObject,
+    LONG idChild,
+    DWORD dwEventThread,
+    DWORD dwmsEventTime
+) {
+    if (idObject != OBJID_WINDOW || !hwnd) return;
+    if (event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW) {
+        if (GetAncestor(hwnd, GA_ROOT) == hwnd) {
+            ApplyDwmStyling(hwnd);
+        }
+    }
 }
 
 /**
@@ -129,6 +166,17 @@ BOOL Wh_ModInit() {
     // Scan existing top-level windows and apply backdrop attributes
     EnumWindows(EnumWindowsCallback, 0);
 
+    // Hook newly created and shown top-level windows
+    g_hWinEventHook = SetWinEventHook(
+        EVENT_OBJECT_CREATE,
+        EVENT_OBJECT_SHOW,
+        NULL,
+        DwmWinEventProc,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT
+    );
+
     Wh_Log(L"[dwm-mica-effects] Loaded successfully");
     return TRUE;
 }
@@ -136,11 +184,15 @@ BOOL Wh_ModInit() {
 /**
  * Windhawk mod teardown entry point.
  * Invoked when dwm-mica-effects is unloaded via Windhawk CLI or UI.
- * Standard DWM compositor restores default backdrop attributes upon process unhook.
+ * Unhooks WinEvent listener and restores default DWM backdrop and corner attributes.
  */
 void Wh_ModUninit() {
-    Wh_Log(L"[dwm-mica-effects] Uninitializing mod - clearing custom attributes");
-    // Standard system behavior handles restoring normal DWM attributes upon unhook
+    Wh_Log(L"[dwm-mica-effects] Uninitializing mod - restoring default DWM attributes");
+    if (g_hWinEventHook) {
+        UnhookWinEvent(g_hWinEventHook);
+        g_hWinEventHook = NULL;
+    }
+    EnumWindows(RestoreDwmCallback, 0);
 }
 
 /**

@@ -217,5 +217,19 @@ Describe "sync-theme.ps1 Unit & Integration Tests" {
             $themeMarker = Join-Path $sandboxDir "workspace\themes\.current_theme"
             (Test-Path -LiteralPath $themeMarker) | Should -BeTrue
         }
+
+        It "Records live runtime paths (not shadow paths) in FileDiffs during DryRun (AUD-038)" {
+            $testDir = (Get-PSDrive TestDrive).Root
+            $sandboxDir = Join-Path $testDir "sync-shadow-live-diff"
+            $ctx = Initialize-ShadowContext -ShadowRoot $sandboxDir -KeepSandbox
+
+            $syncThemeScript = Join-Path $repoRoot "scripts\sync-theme.ps1"
+            & $syncThemeScript -Theme "dark" -DryRun
+
+            $ledger = Export-ShadowLedger
+            $runtimeDiffs = @($ledger.fileDiffs | Where-Object { $_.targetLivePath -like "*.config\yasb\config.yaml" })
+            $runtimeDiffs.Count | Should -BeGreaterThan 0
+            $runtimeDiffs[0].targetLivePath | Should -Not -BeLike "$($ctx.ShadowRoot)*"
+        }
     }
 }

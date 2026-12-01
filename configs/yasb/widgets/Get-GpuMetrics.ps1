@@ -37,7 +37,7 @@ $ErrorActionPreference = 'Stop'
 try {
     # If SkipIfThrottled or IntervalMs >= 30000ms (gaming/ultra-low profile), check cache or skip heavy polling
     $cacheFile = Join-Path ([System.IO.Path]::GetTempPath()) "komoyasb_gpu_metrics_cache.json"
-    $currentTimeUtc = [DateTime]::UtcNow
+    $currentTimeUtc = [DateTimeOffset]::UtcNow
 
     # Check active performance profile if not explicitly passed
     $activePerformanceProfile = "balanced"
@@ -59,7 +59,14 @@ try {
                 if ($cacheRaw) {
                     $cacheContent = $cacheRaw | ConvertFrom-Json
                     if ($cacheContent -and $cacheContent.PSObject.Properties['Timestamp'] -and $cacheContent.Timestamp) {
-                        $cachedTime = [DateTime]::Parse($cacheContent.Timestamp)
+                        $rawTs = $cacheContent.Timestamp
+                        $cachedTime = if ($rawTs -is [DateTimeOffset]) {
+                            $rawTs.ToUniversalTime()
+                        } elseif ($rawTs -is [DateTime]) {
+                            [DateTimeOffset]::new($rawTs.ToUniversalTime(), [TimeSpan]::Zero)
+                        } else {
+                            [DateTimeOffset]::Parse([string]$rawTs, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                        }
                         $maxCacheAgeSec = if ($IntervalMs -ge 30000) { [Math]::Round($IntervalMs / 1000.0) } else { 30 }
                         if (($currentTimeUtc - $cachedTime).TotalSeconds -lt $maxCacheAgeSec) {
                             $cLoad = if ($cacheContent.PSObject.Properties['load']) { [int]$cacheContent.load } else { 0 }

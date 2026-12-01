@@ -234,6 +234,15 @@ $userProfile = if ($env:USERPROFILE) { $env:USERPROFILE } else { [System.Environ
 $appData = if ($env:APPDATA) { $env:APPDATA } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::ApplicationData) }
 $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData) }
 
+$fluentFlyoutRuntime = $null
+$packagesRoot = Join-Path $localAppData "Packages"
+if (Test-Path -LiteralPath $packagesRoot) {
+    $ffPkg = Get-ChildItem -LiteralPath $packagesRoot -Directory -Filter "*FluentFlyout*" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($ffPkg) {
+        $fluentFlyoutRuntime = Join-Path $ffPkg.FullName "LocalState\settings.json"
+    }
+}
+
 $templateMappings = @(
     # Komorebi & whkd
     @{
@@ -272,7 +281,7 @@ $templateMappings = @(
     @{
         Template = "configs/polish/fluentflyout_config.json.template"
         TargetLocal = "configs/polish/fluentflyout_config.json"
-        TargetRuntime = $null # Target path determined by package or local app directory
+        TargetRuntime = $fluentFlyoutRuntime
     }
 )
 
@@ -303,8 +312,7 @@ foreach ($map in $templateMappings) {
 
             if ($canAccess -or $isDry) {
                 try {
-                    $targetOutput = if ($isDry) { $effectiveRuntime } else { $map.TargetRuntime }
-                    Invoke-TemplateRendering -TemplatePath $fullTemplate -OutputPath $targetOutput -Tokens $tokens -DryRun:$DryRun
+                    Invoke-TemplateRendering -TemplatePath $fullTemplate -OutputPath $map.TargetRuntime -Tokens $tokens -DryRun:$DryRun
                     Write-Host "[DEPLOYED] -> $($map.TargetRuntime)"
                 } catch {
                     Write-Warning "Could not deploy to $($map.TargetRuntime): $_"
