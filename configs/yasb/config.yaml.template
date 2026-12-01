@@ -5,7 +5,7 @@
 #   - {{geometry.bar_height}}
 #   - {{perf.yasb.*}} (blur_enabled, acrylic_enabled, round_corners, media_interval_ms,
 #                     clock_interval_ms, cpu_interval_ms, memory_interval_ms,
-#                     traffic_interval_ms, animation_duration_ms)
+#                     traffic_interval_ms, gpu_interval_ms, animation_duration_ms)
 # Reload Instructions:
 #   Hot-reloads automatically via watch_config: true, or restart YASB daemon:
 #   powershell -File .\scripts\watchdog.ps1 -Action Restart
@@ -205,3 +205,25 @@ widgets:
         round_corners: true
       animation_duration: {{perf.yasb.animation_duration_ms}}
       button_row: 5
+
+  gpu_metrics:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "<span>󰢮</span> {data[text]}"
+      label_alt: "<span>󰢮</span> {data[alt]}"
+      class_name: "custom-widget gpu-widget"
+      exec_options:
+        run_cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\\.config\\yasb\\widgets\\Get-GpuMetrics.ps1"
+        run_interval: {{perf.yasb.gpu_interval_ms}}
+        return_format: "json"
+
+  komorebi_status:
+    type: "yasb.custom.CustomWidget"
+    options:
+      label: "<span>󱂬</span> {data[text]}"
+      label_alt: "<span>󱂬</span> {data[alt]}"
+      class_name: "custom-widget komorebi-status-widget"
+      exec_options:
+        run_cmd: "powershell -NoProfile -ExecutionPolicy Bypass -File %USERPROFILE%\\.config\\yasb\\widgets\\Get-KomorebiStatus.ps1"
+        run_interval: 2000
+        return_format: "json"

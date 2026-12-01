@@ -51,14 +51,47 @@ struct {
     bool suppressUnhideOnHover;
 } g_settings;
 
-static HWND g_hPrimaryTaskbar = NULL;
+static HWINEVENTHOOK g_hWinEventHook = NULL;
 
 /**
  * Loads taskbar visibility settings from Windhawk configuration.
  */
 void LoadSettings() {
-    g_settings.hideCompletely = Wh_GetIntSetting(L"hideCompletely") != 0;
-    g_settings.suppressUnhideOnHover = Wh_GetIntSetting(L"suppressUnhideOnHover") != 0;
+    g_settings.hideCompletely = Wh_GetIntSetting(L"hide_completely") != 0;
+    g_settings.suppressUnhideOnHover = Wh_GetIntSetting(L"suppress_unhide_on_hover") != 0;
+}
+
+/**
+ * Checks whether a window handle belongs to a primary or secondary Windows taskbar.
+ */
+static bool IsTaskbarWindow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    WCHAR className[64] = {0};
+    if (GetClassNameW(hwnd, className, 64) == 0) return false;
+    return (lstrcmpW(className, L"Shell_TrayWnd") == 0) ||
+           (lstrcmpW(className, L"Shell_SecondaryTrayWnd") == 0);
+}
+
+/**
+ * WinEvent callback that suppresses taskbar unhide on hover when configured.
+ */
+static void CALLBACK TaskbarWinEventProc(
+    HWINEVENTHOOK hWinEventHook,
+    DWORD event,
+    HWND hwnd,
+    LONG idObject,
+    LONG idChild,
+    DWORD dwEventThread,
+    DWORD dwmsEventTime
+) {
+    if (idObject != OBJID_WINDOW || !hwnd) return;
+    if (!g_settings.hideCompletely || !g_settings.suppressUnhideOnHover) return;
+
+    if ((event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_LOCATIONCHANGE) && IsTaskbarWindow(hwnd)) {
+        if (IsWindowVisible(hwnd)) {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
 }
 
 /**
@@ -96,6 +129,16 @@ BOOL Wh_ModInit() {
         UpdateTaskbarVisibility(true);
     }
 
+    g_hWinEventHook = SetWinEventHook(
+        EVENT_OBJECT_SHOW,
+        EVENT_OBJECT_LOCATIONCHANGE,
+        NULL,
+        TaskbarWinEventProc,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT
+    );
+
     Wh_Log(L"[taskbar-autohide] Loaded successfully");
     return TRUE;
 }
@@ -106,6 +149,10 @@ BOOL Wh_ModInit() {
  */
 void Wh_ModUninit() {
     Wh_Log(L"[taskbar-autohide] Uninitializing mod - restoring taskbar visibility");
+    if (g_hWinEventHook) {
+        UnhookWinEvent(g_hWinEventHook);
+        g_hWinEventHook = NULL;
+    }
     UpdateTaskbarVisibility(false);
 }
 

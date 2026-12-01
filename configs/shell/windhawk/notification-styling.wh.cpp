@@ -52,6 +52,8 @@ struct {
     int opacity;
 } g_settings;
 
+static HWINEVENTHOOK g_hWinEventHook = NULL;
+
 /**
  * Loads notification preferences from Windhawk settings.
  * Defaults roundCorners to true and opacity to 95% if unspecified.
@@ -63,11 +65,22 @@ void LoadSettings() {
 }
 
 /**
+ * Checks whether a window handle is a Windows shell notification or flyout window.
+ */
+static bool IsNotificationWindow(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    WCHAR className[128] = {0};
+    if (GetClassNameW(hwnd, className, 128) == 0) return false;
+    return (lstrcmpW(className, L"Windows.UI.Core.CoreWindow") == 0) ||
+           (lstrcmpW(className, L"XamlExplorerHostIslandWindow") == 0);
+}
+
+/**
  * Applies custom corner rounding and visual styling to notification toast flyout windows.
  *
  * Hook Mechanism:
  *   Injects DWMWA_WINDOW_CORNER_PREFERENCE (DWMWCP_ROUND) into the target notification window
- *   handle to align its visual radius with the komoyasb shell geometry.
+ *   handle and applies configured opacity via WS_EX_LAYERED to align with the komoyasb shell.
  *
  * @param hwnd Window handle of the notification toast or flyout window.
  */
@@ -77,6 +90,35 @@ void StyleNotificationWindow(HWND hwnd) {
     if (g_settings.roundCorners) {
         int cornerPref = 2; // DWMWCP_ROUND (Standard rounded corners)
         DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+    }
+
+    if (g_settings.opacity > 0 && g_settings.opacity < 100) {
+        LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if ((exStyle & WS_EX_LAYERED) == 0) {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+        }
+        BYTE alpha = (BYTE)((g_settings.opacity * 255) / 100);
+        SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
+    }
+}
+
+/**
+ * WinEvent callback that styles newly created or shown notification windows.
+ */
+static void CALLBACK NotificationWinEventProc(
+    HWINEVENTHOOK hWinEventHook,
+    DWORD event,
+    HWND hwnd,
+    LONG idObject,
+    LONG idChild,
+    DWORD dwEventThread,
+    DWORD dwmsEventTime
+) {
+    if (idObject != OBJID_WINDOW || !hwnd) return;
+    if (event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_SHOW) {
+        if (IsNotificationWindow(hwnd)) {
+            StyleNotificationWindow(hwnd);
+        }
     }
 }
 
@@ -89,6 +131,15 @@ void StyleNotificationWindow(HWND hwnd) {
 BOOL Wh_ModInit() {
     Wh_Log(L"[notification-styling] Initializing mod");
     LoadSettings();
+    g_hWinEventHook = SetWinEventHook(
+        EVENT_OBJECT_CREATE,
+        EVENT_OBJECT_SHOW,
+        NULL,
+        NotificationWinEventProc,
+        0,
+        0,
+        WINEVENT_OUTOFCONTEXT
+    );
     Wh_Log(L"[notification-styling] Loaded successfully");
     return TRUE;
 }
@@ -99,6 +150,10 @@ BOOL Wh_ModInit() {
  */
 void Wh_ModUninit() {
     Wh_Log(L"[notification-styling] Uninitializing mod");
+    if (g_hWinEventHook) {
+        UnhookWinEvent(g_hWinEventHook);
+        g_hWinEventHook = NULL;
+    }
 }
 
 /**

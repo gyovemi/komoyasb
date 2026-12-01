@@ -35,7 +35,7 @@ try {
             window_count = 0
             icon = "󰘳"
         } | ConvertTo-Json -Compress
-        exit 0
+        return
     }
 
     $rawStateJson = & komorebic state 2>$null
@@ -46,14 +46,14 @@ try {
             if ($monitors.PSObject.Properties['elements'] -and $monitors.PSObject.Properties['focused']) {
                 $focusedIdx = [int]$monitors.focused
                 $elements = $monitors.elements
-                if ($elements -and $focusedIdx -lt @($elements).Count) {
+                if ($elements -and $focusedIdx -ge 0 -and $focusedIdx -lt @($elements).Count) {
                     $focusedMonitor = $elements[$focusedIdx]
                     if ($focusedMonitor -and $focusedMonitor.PSObject.Properties['workspaces']) {
                         $workspaces = $focusedMonitor.workspaces
                         if ($workspaces.PSObject.Properties['elements'] -and $workspaces.PSObject.Properties['focused']) {
                             $wsFocused = [int]$workspaces.focused
                             $wsElements = $workspaces.elements
-                            if ($wsElements -and $wsFocused -lt @($wsElements).Count) {
+                            if ($wsElements -and $wsFocused -ge 0 -and $wsFocused -lt @($wsElements).Count) {
                                 $focusedWorkspace = $wsElements[$wsFocused]
                                 $layoutName = "BSP"
                                 if ($focusedWorkspace -and $focusedWorkspace.PSObject.Properties['layout'] -and $focusedWorkspace.layout -and $focusedWorkspace.layout.PSObject.Properties['Default'] -and $focusedWorkspace.layout.Default) {
@@ -71,7 +71,7 @@ try {
                                     window_count = [int]$windowCount
                                     icon = "󱂬"
                                 } | ConvertTo-Json -Compress
-                                exit 0
+                                return
                             }
                         }
                     }
