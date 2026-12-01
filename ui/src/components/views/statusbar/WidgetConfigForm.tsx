@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Code,
   Layers,
@@ -135,6 +135,14 @@ export const WidgetConfigForm: React.FC<WidgetConfigFormProps> = ({
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const widgetData = config.widgets[widgetName];
+  const serializedOptions = widgetData ? JSON.stringify(widgetData.options, null, 2) : '';
+  const [rawOptionsDraft, setRawOptionsDraft] = useState<string>(serializedOptions);
+  const [jsonParseError, setJsonParseError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setRawOptionsDraft(serializedOptions);
+    setJsonParseError(null);
+  }, [widgetName, serializedOptions]);
 
   if (!widgetData) {
     return (
@@ -309,11 +317,18 @@ export const WidgetConfigForm: React.FC<WidgetConfigFormProps> = ({
         {showAdvanced && (
           <div className="mt-3">
             <textarea
-              className="w-full h-44 bg-zinc-950 font-mono text-xs text-zinc-200 p-3 rounded-lg border border-zinc-800 focus:outline-none focus:border-blue-500/80"
-              value={JSON.stringify(options, null, 2)}
+              className={`w-full h-44 bg-zinc-950 font-mono text-xs text-zinc-200 p-3 rounded-lg border focus:outline-none ${
+                jsonParseError
+                  ? 'border-red-500/80 focus:border-red-500'
+                  : 'border-zinc-800 focus:border-blue-500/80'
+              }`}
+              value={rawOptionsDraft}
               onChange={(e) => {
+                const nextDraft = e.target.value;
+                setRawOptionsDraft(nextDraft);
                 try {
-                  const parsed = JSON.parse(e.target.value);
+                  const parsed = JSON.parse(nextDraft);
+                  setJsonParseError(null);
                   onChange({
                     ...config,
                     widgets: {
@@ -321,11 +336,16 @@ export const WidgetConfigForm: React.FC<WidgetConfigFormProps> = ({
                       [widgetName]: { ...widgetData, options: parsed },
                     },
                   });
-                } catch {
-                  // Keep typing in textarea
+                } catch (err) {
+                  setJsonParseError(err instanceof Error ? err.message : 'Invalid JSON');
                 }
               }}
             />
+            {jsonParseError && (
+              <p role="alert" className="mt-1.5 text-xs text-red-400">
+                Invalid JSON: {jsonParseError}
+              </p>
+            )}
           </div>
         )}
       </div>

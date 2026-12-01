@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import type { ThemeWallpaper } from '../../../types/ipc';
 import { Input } from '../../ui/input';
 import { Select } from '../../ui/select';
@@ -34,6 +35,7 @@ const WALLPAPER_STYLES: Array<{ value: ThemeWallpaper['style']; label: string }>
  * @returns Wallpaper configuration card.
  */
 export const WallpaperPicker: React.FC<WallpaperPickerProps> = ({ wallpaper, onChange }) => {
+  const [failedImagePath, setFailedImagePath] = React.useState<string | null>(null);
   const pathValidation = wallpaper.path && wallpaper.path.trim().length > 0
     ? validatePath(wallpaper.path)
     : { valid: true };
@@ -78,13 +80,11 @@ export const WallpaperPicker: React.FC<WallpaperPickerProps> = ({ wallpaper, onC
 
         {/* Live Wallpaper Preview Thumbnail */}
         <div className="flex flex-col items-center justify-center p-3 rounded-xl border border-border-inactive bg-background-surface/50 aspect-video relative overflow-hidden group">
-          {wallpaper.path ? (
+          {wallpaper.path && failedImagePath !== wallpaper.path ? (
             <img
-              src={`https://asset.localhost/${wallpaper.path.replace(/\\/g, '/')}`}
-              onError={(errorEvent) => {
-                // If local image doesn't load via Tauri custom protocol, fallback gracefully
-                (errorEvent.target as HTMLElement).style.display = 'none';
-              }}
+              key={wallpaper.path}
+              src={convertFileSrc(wallpaper.path)}
+              onError={() => setFailedImagePath(wallpaper.path)}
               alt="Wallpaper preview"
               className="absolute inset-0 w-full h-full object-cover transition-transform group-hover:scale-105"
             />

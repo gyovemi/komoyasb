@@ -42,15 +42,23 @@ describe('WallpaperPicker', () => {
     expect(handleChange).toHaveBeenCalled();
   });
 
-  it('handles image load error gracefully', () => {
+  it('handles image load error gracefully and recovers on path change', () => {
     const handleChange = vi.fn();
-    render(<WallpaperPicker wallpaper={mockWallpaper} onChange={handleChange} />);
+    const { rerender } = render(<WallpaperPicker wallpaper={mockWallpaper} onChange={handleChange} />);
 
     const img = screen.getByAltText('Wallpaper preview');
     expect(img).toBeInTheDocument();
 
     fireEvent.error(img);
-    expect(img).toHaveStyle({ display: 'none' });
+    expect(screen.queryByAltText('Wallpaper preview')).not.toBeInTheDocument();
+
+    rerender(
+      <WallpaperPicker
+        wallpaper={{ ...mockWallpaper, path: 'C:\\Users\\test\\Pictures\\valid.png' }}
+        onChange={handleChange}
+      />
+    );
+    expect(screen.getByAltText('Wallpaper preview')).toBeInTheDocument();
   });
 
   it('renders empty wallpaper state when path is empty', () => {

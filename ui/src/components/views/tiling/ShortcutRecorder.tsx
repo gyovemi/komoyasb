@@ -67,7 +67,7 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
   const [conflicts, setConflicts] = React.useState<HotkeyConflict[]>([]);
 
   const [recordingId, setRecordingId] = React.useState<string | null>(null);
-  const [editingIndex, setEditingIndex] = React.useState<number | null>(null);
+  const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editDraft, setEditDraft] = React.useState<HotkeyBinding | null>(null);
 
   const [isAddingNew, setIsAddingNew] = React.useState(false);
@@ -79,6 +79,7 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
   const [isCapturingKeyNew, setIsCapturingKeyNew] = React.useState(false);
 
   React.useEffect(() => {
+    let isCancelled = false;
     const map = new Map<string, HotkeyBinding>();
     const clientConflicts: HotkeyConflict[] = [];
 
@@ -97,12 +98,22 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
 
     tilingApi.validateHotkeys(hotkeys)
       .then((backendConflicts) => {
-        if (backendConflicts?.length) setConflicts(backendConflicts);
+        if (isCancelled) return;
+        if (backendConflicts?.length) {
+          const systemReserved = clientConflicts.filter((c) => c.reason === 'SYSTEM_RESERVED');
+          setConflicts([...systemReserved, ...backendConflicts]);
+        }
       })
       .catch(() => {});
+
+    return () => {
+      isCancelled = true;
+    };
   }, [hotkeys]);
 
   const handleKeyCapture = (e: React.KeyboardEvent, isNew: boolean) => {
+    if (isNew && !isCapturingKeyNew) return;
+    if (!isNew && recordingId === null) return;
     e.preventDefault();
     e.stopPropagation();
     if (['Control', 'Alt', 'Shift', 'Meta', 'CapsLock', 'Tab'].includes(e.key)) return;
@@ -142,13 +153,20 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
   };
 
   const handleSaveEdit = () => {
-    if (editingIndex === null || !editDraft) return;
-    const updated = [...hotkeys];
-    updated[editingIndex] = editDraft;
-    onChange(updated);
-    setEditingIndex(null);
+    if (editingId === null || !editDraft) return;
+    onChange(hotkeys.map((h) => (h.id === editingId ? editDraft : h)));
+    setEditingId(null);
     setEditDraft(null);
     setRecordingId(null);
+  };
+
+  const handleDeleteHotkey = (id: string) => {
+    onChange(hotkeys.filter((h) => h.id !== id));
+    if (editingId === id) {
+      setEditingId(null);
+      setEditDraft(null);
+      setRecordingId(null);
+    }
   };
 
   const filteredHotkeys = React.useMemo(() => {
@@ -332,7 +350,7 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
             </thead>
             <tbody className="divide-y divide-border-inactive/20">
               {filteredHotkeys.map(({ hk, originalIdx }) => {
-                const isEditing = editingIndex === originalIdx && editDraft;
+                const isEditing = editingId === hk.id && editDraft;
                 const comboStr = normalizeCombo(hk.modifiers, hk.key);
                 const hasConflict = conflicts.some((c) => c.keyCombination.toLowerCase() === comboStr);
 
@@ -385,7 +403,7 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
                           <Button size="icon" variant="default" onClick={handleSaveEdit} className="h-7 w-7 text-slate-900" title="Save">
                             <Check className="h-3.5 w-3.5" />
                           </Button>
-                          <Button size="icon" variant="ghost" onClick={() => { setEditingIndex(null); setEditDraft(null); setRecordingId(null); }} className="h-7 w-7 text-foreground-muted hover:text-foreground-primary" title="Cancel">
+                          <Button size="icon" variant="ghost" onClick={() => { setEditingId(null); setEditDraft(null); setRecordingId(null); }} className="h-7 w-7 text-foreground-muted hover:text-foreground-primary" title="Cancel">
                             <X className="h-3.5 w-3.5" />
                           </Button>
                         </div>
@@ -421,10 +439,10 @@ export const ShortcutRecorder: React.FC<ShortcutRecorderProps> = ({ hotkeys, onC
                     <td className="py-2.5 px-4 text-foreground-muted text-xs truncate max-w-[160px]">{hk.rawComment || '—'}</td>
                     <td className="py-2.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1 opacity-70 group-hover:opacity-100 transition-opacity">
-                        <Button size="icon" variant="ghost" onClick={() => { setEditingIndex(originalIdx); setEditDraft({ ...hk, modifiers: [...hk.modifiers] }); }} className="h-7 w-7 text-foreground-muted hover:text-foreground-primary" title="Edit Shortcut">
+                        <Button size="icon" variant="ghost" onClick={() => { setEditingId(hk.id); setEditDraft({ ...hk, modifiers: [...hk.modifiers] }); }} className="h-7 w-7 text-foreground-muted hover:text-foreground-primary" title="Edit Shortcut">
                           <Edit2 className="h-3.5 w-3.5" />
                         </Button>
-                        <Button size="icon" variant="ghost" onClick={() => onChange(hotkeys.filter((h) => h.id !== hk.id))} className="h-7 w-7 text-status-error/70 hover:text-status-error hover:bg-status-error/10" title="Delete Shortcut">
+                        <Button size="icon" variant="ghost" onClick={() => handleDeleteHotkey(hk.id)} className="h-7 w-7 text-status-error/70 hover:text-status-error hover:bg-status-error/10" title="Delete Shortcut">
                           <Trash2 className="h-3.5 w-3.5" />
                         </Button>
                       </div>

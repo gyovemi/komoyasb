@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 // Global mock for Tauri IPC — prevents real backend calls
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
+  convertFileSrc: vi.fn((filePath: string) => `http://asset.localhost/${encodeURIComponent(filePath)}`),
 }));
 
 // Global mock for Tauri Window API

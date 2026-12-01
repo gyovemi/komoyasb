@@ -29,7 +29,17 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; object-src 'none'; base-uri 'self';"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost https://asset.localhost data:; object-src 'none'; base-uri 'self';",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$PICTURE/**",
+          "$DOWNLOAD/**",
+          "$APPDATA/komoyasb/**",
+          "$LOCALAPPDATA/komoyasb/**",
+          "$RESOURCE/**"
+        ]
+      }
     }
   },
   "bundle": {

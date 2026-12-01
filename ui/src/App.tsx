@@ -30,7 +30,7 @@ import { AlertCircle } from 'lucide-react';
 import { themeApi, systemApi } from './lib/ipc';
 
 const DEFAULT_THEME: UnifiedTheme = {
-  name: 'dark',
+  name: 'Tokyo Night Dark',
   variant: 'dark',
   colors: {
     bg_primary: '#0f141c',
@@ -84,8 +84,8 @@ export function App() {
   const [activeTab, setActiveTab] = React.useState<NavigationTab>('theme');
   const [theme, setTheme] = React.useState<UnifiedTheme>(DEFAULT_THEME);
   const [themeSummaries, setThemeSummaries] = React.useState<ThemeSummary[]>([
-    { name: 'dark', variant: 'dark', path: 'themes/dark.json', isActive: true },
-    { name: 'light', variant: 'light', path: 'themes/light.json', isActive: false },
+    { name: 'Tokyo Night Dark', variant: 'dark', path: 'themes/dark.json', isActive: true },
+    { name: 'Tokyo Night Light', variant: 'light', path: 'themes/light.json', isActive: false },
   ]);
   const [sandboxInfo, setSandboxInfo] = React.useState<SandboxInfo>({
     isSandboxed: false,
@@ -104,6 +104,22 @@ export function App() {
 
   const { toast } = useToast();
 
+  const refreshThemes = React.useCallback(async () => {
+    try {
+      const summaries = await themeApi.getThemes();
+      if (summaries && summaries.length > 0) {
+        setThemeSummaries(summaries);
+      }
+      const activeName = await themeApi.getActiveThemeName();
+      if (activeName) {
+        const loaded = await themeApi.loadTheme(activeName);
+        setTheme(loaded);
+      }
+    } catch {
+      // Fallback to defaults
+    }
+  }, []);
+
   // Load initial state
   React.useEffect(() => {
     async function init() {
@@ -121,23 +137,11 @@ export function App() {
         // Fallback to default privilege
       }
 
-      try {
-        const summaries = await themeApi.getThemes();
-        if (summaries && summaries.length > 0) {
-          setThemeSummaries(summaries);
-        }
-        const activeName = await themeApi.getActiveThemeName();
-        if (activeName) {
-          const loaded = await themeApi.loadTheme(activeName);
-          setTheme(loaded);
-        }
-      } catch {
-        // Fallback to defaults
-      }
+      await refreshThemes();
     }
 
     init();
-  }, []);
+  }, [refreshThemes]);
 
   // Update root CSS custom properties when theme colors change
   React.useEffect(() => {
@@ -175,6 +179,7 @@ export function App() {
   const handleSaveTheme = async (targetThemeToSave: UnifiedTheme) => {
     try {
       await themeApi.saveTheme(targetThemeToSave);
+      setTheme(targetThemeToSave);
       setIsDirty(false);
       // Refresh summaries
       const summaries = await themeApi.getThemes();
@@ -278,7 +283,7 @@ export function App() {
       />
 
       {/* First-Run Desktop Stack Provisioning Banner */}
-      <FirstRunBanner />
+      <FirstRunBanner onDeployed={refreshThemes} />
 
       {/* Main Body with Sidebar Navigation */}
       <div className="flex flex-1 overflow-hidden">
